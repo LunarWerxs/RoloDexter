@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-11-11
+
+**TL;DR**
+
+- **Consent columns no longer turn into opt-outs.** A "yes" under `Email
+  Consent` or `GDPR Consent` used to come out as "opted out"; consent now maps
+  to `subscribed`, or to nothing.
+- **Google and Outlook "Type" and "Label" columns stay out of your data.**
+  `E-mail 1 - Type` (Home, Work) no longer lands in `email`.
+- **`--dedupe` stops merging different people.** A shared office line, a
+  company fax or `N/A` in the email column no longer makes two people one.
+- **Correct text stays correct.** `IL`, `NSW` and `Apt 4B` keep their
+  capitals, `Machado` stays `Machado`, a 7-digit local number is no longer
+  turned into a fake international one, and phone extensions are kept.
+- **The npm commands work on macOS and Linux**, and npm `generate_language()`
+  generates language packs again.
+- **New CLI options:** `--encoding` and `--delimiter` (semicolon exports from
+  European spreadsheets map without a flag), `--csv-safe`, and
+  `--duplicates-output` to review every row `--dedupe` dropped.
+- **Releases publish only after the tests pass,** to PyPI and npm together,
+  and neither registry's publish step holds a stored token.
+
+**Upgrading from 2.x**
+
+- **npm:** `schema.matches` is now a map. Use `schema.matches.get(header)` and
+  `[...schema.matches.keys()]` where you used `schema.matches[header]` and
+  `Object.keys(schema.matches)`. This is why the version is 3.0.0.
+- `MappingSchema.from_dict` and `--schema-in` refuse a plan that names a field
+  that does not exist, instead of creating it.
+- Matching is stricter. Headers fuzzy matching used to guess at, such as
+  `phone_type` and `email_type`, now map to nothing, and consent headers move
+  off `email_opt_out`. Run `rolodexter profile` on a usual file to see what
+  moved.
+- The `service` argument, ignored since 2.0, now warns and will be removed.
+
+**Everything in 3.0.0**
+
 ### Added
 
 - **`--duplicates-output PATH`** on `map`, in both CLIs. With `--dedupe`,
@@ -42,6 +79,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **One data file for the tables both packages keep.** The confidence
+  values, field groups, header prefixes and hints, social URL patterns,
+  country and state tables, casing word lists, the Mac/Mc exceptions and the
+  40-language table now live in `tables.json`, beside `patterns.json`. Both
+  packages read it (the wheel ships it; the npm build copies it into `dist`),
+  so the two can no longer drift. The exported constant names are unchanged,
+  and no verdict, cleaned value or warning changes. In the npm type
+  declarations the seven confidence constants are typed `number` (they were
+  their literal values, such as `1`). A test fails if the npm package's
+  name-particle list names a particle nameparser does not know; it found
+  `bon` and `heer`, which nameparser 2.8 dropped, so Python now adds them back
+  itself and keeps them lowercase inside a name on every nameparser version,
+  as npm does.
 - **A header that starts with "Your" resolves without the fuzzy layer.**
   Form exports title a column with the question the person answered ("Your
   company name", "Your work email", "Your billing city"). The normalized
@@ -136,9 +186,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **npm build:** `sync-patterns.mjs` finds the repo root without a `.git`
   folder, and the copy-budget check fails when its page is missing instead of
   passing.
-- `SECURITY.md` now says what is true: PyPI uses trusted publishing with no
-  token; npm publishes with an automation token held only in the `npm`
-  GitHub environment until npm trusted publishing is set up.
+- **npm publishes through trusted publishing, as PyPI does.** The release
+  job exchanges GitHub's identity token for a short-lived npm credential, so
+  neither registry's publish step holds a stored token, and `SECURITY.md` says
+  so.
 - Python `ContactMapper` drops a `__slots__` declaration that had no effect
   (the base class has none, so instances always had a `__dict__`).
 
@@ -191,7 +242,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Mackenzie` are no longer re-cased to `MacHado` and so on: the Mac/Mc rule
   applies only to a name that arrived all upper or all lower and is not on a
   34-name list kept the same in both packages. npm: `Jennifer Le` keeps `Le`,
-  and `CPA`, `M.D.` and `Ph.D.` are cased as written.
+  and `CPA`, `M.D.` and `Ph.D.` are cased as written. Python gives the same on
+  nameparser 1.x (what pip installs on Python 3.10), which wrote
+  `Jennifer le` and `Cpa`.
 - **Phone numbers that start with `011` or `00` are read in the given region
   first.** With a region set, both packages parse the number in that region
   before treating a leading `011` / `00` as a dial-out prefix, so Johannesburg
