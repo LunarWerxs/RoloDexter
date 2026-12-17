@@ -306,7 +306,10 @@ function splitNameNickname(value: string): { text: string; nickname: string } {
   return { text: pyStrip(pyCollapseSpace(text)), nickname };
 }
 
-function normalizeName(value: string): string {
+const NAME_CACHE_MAX_SIZE = 4096;
+const nameCache = new Map<string, string>();
+
+function computeNormalizedName(value: string): string {
   const { text, nickname } = splitNameNickname(pyStrip(value));
   let normalized = text ? smartNameCase(text) : "";
   if (/^the\s+hon\.\s+/i.test(text)) {
@@ -327,6 +330,24 @@ function normalizeName(value: string): string {
   }
   const normalizedNickname = nickname.toLowerCase();
   return normalized ? `${normalized} (${normalizedNickname})` : `(${normalizedNickname})`;
+}
+
+function normalizeName(value: string): string {
+  const cached = nameCache.get(value);
+  if (cached !== undefined) {
+    nameCache.delete(value);
+    nameCache.set(value, cached);
+    return cached;
+  }
+  const result = computeNormalizedName(value);
+  nameCache.set(value, result);
+  if (nameCache.size > NAME_CACHE_MAX_SIZE) {
+    const oldest = nameCache.keys().next().value as string | undefined;
+    if (oldest !== undefined) {
+      nameCache.delete(oldest);
+    }
+  }
+  return result;
 }
 
 function consumeNameTitles(parts: string[]): string {

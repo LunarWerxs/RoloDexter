@@ -234,6 +234,14 @@ export class MappingSchema {
       region = typeof stored === "string" ? stored : null;
     }
 
+    if (!mapper.cache_info().cacheable_pipeline) {
+      // A custom strategy order that interleaves value-dependent strategies
+      // bypasses the header cache entirely, so a replayed plan would be
+      // silently ignored. Say so rather than pretend.
+      emitRolodexterWarning(
+        "MappingSchema.from_dict: this mapper's strategy pipeline is not cacheable, so the saved plan cannot override live resolution; use column_map() explicitly instead",
+      );
+    }
     mapper.seed_header_cache(matches);
     return new MappingSchema(matches, mapper, region);
   }
@@ -263,8 +271,8 @@ export interface HeaderTraceStep {
   confidence: number | null;
   selected: boolean;
 }
-const MAP_PAYLOAD_OPTION_KEYS = new Set(["depth", "service", "default_region", "extract_embedded_phones", "strict", "confidence_threshold"]);
-const PROFILE_OPTION_KEYS = new Set(["max_rows", "depth", "default_region", "extract_embedded_phones", "strict", "confidence_threshold"]);
+const MAP_PAYLOAD_OPTION_KEYS = new Set(["depth", "service", "default_region", "extract_embedded_phones", "strict", "confidence_threshold", "normalize"]);
+const PROFILE_OPTION_KEYS = new Set(["max_rows", "depth", "default_region", "extract_embedded_phones", "strict", "confidence_threshold", "normalize"]);
 const COMPILE_SCHEMA_OPTION_KEYS = new Set(["default_region", "strict", "confidence_threshold"]);
 const MAP_DATAFRAME_OPTION_KEYS = new Set(["default_region", "normalize", "strict", "confidence_threshold"]);
 
@@ -461,9 +469,6 @@ export class ContactMapper {
     assertPythonOptionsKeys("ContactMapper.map_payload", options, MAP_PAYLOAD_OPTION_KEYS);
     assertMappingPayload(payload);
     const opts = options ?? {};
-    if (Object.prototype.hasOwnProperty.call(opts, "normalize")) {
-      throw new TypeError("ContactMapper.map_payload() got an unexpected keyword argument 'normalize'");
-    }
     if (opts.service !== undefined && opts.service !== null) {
       emitDeprecationWarning(serviceDeprecationMessage("service"));
     }
@@ -474,7 +479,7 @@ export class ContactMapper {
     const region = regionOption === undefined || regionOption === null ? this.#defaultRegion : regionOption;
     const threshold = validateConfidenceThreshold(opts.confidence_threshold ?? this.#confidenceThreshold);
     const isStrict = opts.strict ?? this.#strict;
-    const normalizeValues = this.#normalize;
+    const normalizeValues = opts.normalize === null || opts.normalize === undefined ? this.#normalize : opts.normalize;
     const shouldExtractEmbeddedPhones = opts.extract_embedded_phones ?? false;
 
     const normalized: Record<string, unknown> = {};
@@ -571,6 +576,7 @@ export class ContactMapper {
         extract_embedded_phones: opts.extract_embedded_phones,
         strict: opts.strict,
         confidence_threshold: opts.confidence_threshold,
+        normalize: opts.normalize,
       });
       rowsSeen += 1;
       for (const match of result.field_matches) {
@@ -668,10 +674,34 @@ export class ContactMapper {
 
   /** Normalize the renamed output columns in place for `map_dataframe`, pushing every value warning (phones, emails, dates). */
   #normalizeDataframeColumns(out: DataFrameLike, rename: Map<string, string>, region: string | null, warnings: string[]): void {
+    const cleaned = new Map<string, Map<string, Map<unknown, unknown>>>();
+    const clean = (fieldName: string, value: unknown): unknown => {
+      if (value !== null && (typeof value === "object" || typeof value === "function" || typeof value === "symbol")) {
+        return normalizeValue(fieldName, value, region);
+      }
+      const typeKey = value === null ? "null" : typeof value;
+      let byType = cleaned.get(fieldName);
+      if (!byType) {
+        byType = new Map();
+        cleaned.set(fieldName, byType);
+      }
+      let byValue = byType.get(typeKey);
+      if (!byValue) {
+        byValue = new Map();
+        byType.set(typeKey, byValue);
+      }
+      if (byValue.has(value)) {
+        return byValue.get(value);
+      }
+      const result = normalizeValue(fieldName, value, region);
+      byValue.set(value, result);
+      return result;
+    };
+
     for (const [oldName, newName] of rename) {
       const canonical = newName.split("__", 1)[0] ?? newName;
       const values = dataframeColumnValues(out, newName);
-      const mapped = mappedColumnValues(values, (value) => normalizeValue(canonical, value, region));
+      const mapped = mappedColumnValues(values, (value) => clean(canonical, value));
       if (mapped === undefined) {
         continue;
       }

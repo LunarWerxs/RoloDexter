@@ -87,18 +87,53 @@ function normalizeForceFields(options: Pick<GenerateLanguageOptions, "force_fiel
   return raw instanceof Set ? new Set(raw) : new Set(raw);
 }
 
-async function defaultTranslate(
-  phrase: string,
-  languageCode: string,
-  options: { timeout: number; signal?: AbortSignal },
-): Promise<string> {
-  const { translate } = await import("@vitalets/google-translate-api");
-  const result = await translate(phrase, {
-    from: "en",
-    to: languageCode,
-    fetchOptions: options.signal ? { signal: options.signal } : undefined,
-  });
-  return result.text;
+const MISSING_TRANSLATOR_MESSAGE =
+  "@vitalets/google-translate-api is required for i18n generation. "
+  + "Install it with: npm install @vitalets/google-translate-api";
+
+type GoogleTranslateModule = {
+  translate: (
+    text: string,
+    options: { from: string; to: string; fetchOptions?: { signal?: AbortSignal } },
+  ) => Promise<{ text: string }>;
+};
+
+async function loadGoogleTranslateModule(): Promise<GoogleTranslateModule> {
+  try {
+    return await import("@vitalets/google-translate-api");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    const message = error instanceof Error ? error.message : String(error);
+    if (
+      code === "ERR_MODULE_NOT_FOUND"
+      || code === "MODULE_NOT_FOUND"
+      || message.includes("@vitalets/google-translate-api")
+    ) {
+      throw new Error(MISSING_TRANSLATOR_MESSAGE);
+    }
+    throw error;
+  }
+}
+
+/** @internal Preflight-verify the optional translation peer before starting CLI/batch work. */
+export async function ensureTranslatorAvailable(): Promise<void> {
+  await loadGoogleTranslateModule();
+}
+
+async function resolveDefaultTranslator(): Promise<AsyncTranslateFunction> {
+  const { translate } = await loadGoogleTranslateModule();
+  return async (
+    phrase: string,
+    languageCode: string,
+    options: { timeout: number; signal?: AbortSignal },
+  ): Promise<string> => {
+    const result = await translate(phrase, {
+      from: "en",
+      to: languageCode,
+      fetchOptions: options.signal ? { signal: options.signal } : undefined,
+    });
+    return result.text;
+  };
 }
 
 async function translateWithBudget(
@@ -302,8 +337,8 @@ function finishGeneration(plan: GenerationPlan, newTranslations: Record<string, 
 
 async function generateLanguageData(langCode: string, options: GenerateLanguageAsyncOptions): Promise<LanguageData> {
   const plan = planGeneration(langCode, options);
+  const translator = options.translator ?? await resolveDefaultTranslator();
   const budget = translationBudget(options);
-  const translator = options.translator ?? defaultTranslate;
   const newTranslations: Record<string, string[]> = {};
   const failed: string[] = [];
 

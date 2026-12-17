@@ -236,6 +236,35 @@ jobs:
           HELP="$(npx --no-install rolodexter-i18n --help)"
           test -n "$HELP" || { echo "rolodexter-i18n --help printed nothing"; exit 1; }
 
+      - name: Installed-tarball smoke (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tarballDir = Join-Path $env:RUNNER_TEMP "rolodexter-tarball"
+          $appDir = Join-Path $env:RUNNER_TEMP "rolodexter-app"
+          New-Item -ItemType Directory -Force -Path $tarballDir, $appDir | Out-Null
+          Push-Location packages/js
+          npm pack --ignore-scripts --pack-destination $tarballDir
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          Set-Location $appDir
+          npm init -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tgz = Get-ChildItem -Path $tarballDir -Filter "rolodexter-*.tgz" | Select-Object -First 1
+          npm install $tgz.FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $fields = npx --no-install rolodexter fields
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (($fields -join "`n") -match "\bfirst_name\b")) {
+            throw "rolodexter fields printed no first_name"
+          }
+          $help = npx --no-install rolodexter-i18n --help
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (($help -join "`n").Trim())) {
+            throw "rolodexter-i18n --help printed nothing"
+          }
+
   build:
     timeout-minutes: 60
     name: Build package
@@ -259,4 +288,15 @@ jobs:
           python -m venv "$RUNNER_TEMP/wheel-venv"
           "$RUNNER_TEMP/wheel-venv/bin/pip" install dist/*.whl
           cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/wheel-venv/bin/python" -c "import rolodexter, rolodexter.core, rolodexter.i18n; r = rolodexter.ContactMapper().map_payload({'fname': 'Ada'}).normalized; assert r == {'first_name': 'Ada'}, r"
           "$RUNNER_TEMP/wheel-venv/bin/rolodexter" fields | grep -q first_name
+          "$RUNNER_TEMP/wheel-venv/bin/rolodexter-i18n" --list | grep -q "Supported languages"
+
+      - name: Installed-sdist smoke
+        run: |
+          python -m venv "$RUNNER_TEMP/sdist-venv"
+          "$RUNNER_TEMP/sdist-venv/bin/pip" install dist/*.tar.gz
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/sdist-venv/bin/python" -c "import rolodexter, rolodexter.core, rolodexter.i18n; r = rolodexter.ContactMapper().map_payload({'fname': 'Ada'}).normalized; assert r == {'first_name': 'Ada'}, r"
+          "$RUNNER_TEMP/sdist-venv/bin/rolodexter" fields | grep -q first_name
+          "$RUNNER_TEMP/sdist-venv/bin/rolodexter-i18n" --list | grep -q "Supported languages"

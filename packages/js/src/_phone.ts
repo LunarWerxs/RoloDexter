@@ -481,10 +481,16 @@ function parseLibPhone(raw: string, defaultRegion: string | null | undefined, re
   }
   const region = asCountryCode(defaultRegion);
   if (region) {
-    const regional = tryParseLib(preprocessPhoneRaw(raw, false), region, true);
+    const regionalText = preprocessPhoneRaw(raw, false);
+    const regional = tryParseLib(regionalText, region, true);
     if (regional) {
       return regional;
     }
+    const rewrittenText = preprocessPhoneRaw(raw);
+    if (rewrittenText === regionalText && requirePossible) {
+      return undefined;
+    }
+    return tryParseLib(rewrittenText, region, requirePossible);
   }
   return tryParseLib(preprocessPhoneRaw(raw), region, requirePossible);
 }

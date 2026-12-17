@@ -341,3 +341,30 @@ def test_l9_unexpected_error_prints_one_line(
     assert rc == 1
     err = capsys.readouterr().err
     assert err == "error: internal error: KeyError: 'boom'\n"
+
+
+def test_f02_schema_in_inherits_saved_default_region(tmp_path: Path) -> None:
+    src = tmp_path / "in.csv"
+    src.write_text("Phone\n020 7946 0958\n", encoding="utf-8")
+    schema = tmp_path / "schema.json"
+    out1 = tmp_path / "out1.json"
+    out2 = tmp_path / "out2.json"
+
+    rc1 = cli_main(
+        [
+            "map",
+            str(src),
+            "--region",
+            "GB",
+            "--schema-out",
+            str(schema),
+            "-o",
+            str(out1),
+        ]
+    )
+    assert rc1 == 0
+    assert json.loads(out1.read_text("utf-8")) == [{"phone": "+442079460958"}]
+
+    rc2 = cli_main(["map", str(src), "--schema-in", str(schema), "-o", str(out2)])
+    assert rc2 == 0
+    assert json.loads(out2.read_text("utf-8")) == [{"phone": "+442079460958"}]

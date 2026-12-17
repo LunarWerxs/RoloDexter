@@ -1,22 +1,40 @@
 #!/usr/bin/env node
-import { writeSync } from "node:fs";
-
-import { generateLanguageAsync as internalGenerateLanguageAsync, translatableFields } from "./_i18n_generate.js";
+import {
+  CliHelpError,
+  CliUsageError,
+  installBrokenPipeHandler,
+  logStderr,
+  logStdout,
+  nonNegativeFloat,
+  nonNegativeInt,
+  optionToken,
+  rejectExplicitFlagValue,
+  takeResolvedValue,
+} from "./_cli.js";
+import { ensureTranslatorAvailable, generateLanguageAsync as internalGenerateLanguageAsync, translatableFields } from "./_i18n_generate.js";
+import { assertPythonOptionsKeys, isPlainObject, pyRepr, pythonMissingRequiredArg, pythonPositionalTypeError } from "./_pycompat.js";
 import { runningAsMain } from "./_runtime.js";
 import {
   SUPPORTED_LANGUAGES,
-  normalizeLanguageCode,
-  discover_cached as coreDiscoverCached,
+  discover_cached,
   generate_language as generateLanguageSync,
-  get_all_cache_dirs as coreGetAllCacheDirs,
-  get_cache_dir as coreGetCacheDir,
-  get_writable_cache_dir as coreGetWritableCacheDir,
-  load_cached as coreLoadCached,
+  get_all_cache_dirs,
+  get_cache_dir,
+  get_writable_cache_dir,
+  load_cached,
+  normalizeLanguageCode,
 } from "./index.js";
-import type { LanguageData } from "./index.js";
-import { assertPythonOptionsKeys, isPlainObject } from "./_pycompat.js";
+import type { GenerateLanguageOptions, LanguageData } from "./index.js";
 
-export { SUPPORTED_LANGUAGES } from "./index.js";
+export {
+  SUPPORTED_LANGUAGES,
+  discover_cached,
+  get_all_cache_dirs,
+  get_cache_dir,
+  get_writable_cache_dir,
+  load_cached,
+};
+export type { GenerateLanguageOptions };
 
 export const __all__ = [
   "DEFAULT_TRANSLATE_RETRIES",
@@ -33,61 +51,12 @@ export const __all__ = [
   "main",
 ] as const;
 
-function positionalTypeError(callable: string, expected: number, given: number): TypeError {
-  const expectedWord = expected === 1 ? "argument" : "arguments";
-  const givenVerb = given === 1 ? "was" : "were";
-  return new TypeError(`${callable}() takes ${expected} positional ${expectedWord} but ${given} ${givenVerb} given`);
-}
-
-function missingRequiredArg(callable: string, argName: string): TypeError {
-  return new TypeError(`${callable}() missing 1 required positional argument: '${argName}'`);
-}
-
-export function get_writable_cache_dir(): string {
-  if (arguments.length > 0) {
-    throw positionalTypeError("get_writable_cache_dir", 0, arguments.length);
-  }
-  return coreGetWritableCacheDir();
-}
-
-export function get_cache_dir(): string {
-  if (arguments.length > 0) {
-    throw positionalTypeError("get_cache_dir", 0, arguments.length);
-  }
-  return coreGetCacheDir();
-}
-
-export function get_all_cache_dirs(): string[] {
-  if (arguments.length > 0) {
-    throw positionalTypeError("get_all_cache_dirs", 0, arguments.length);
-  }
-  return coreGetAllCacheDirs();
-}
-
-export function load_cached(lang_code: string): LanguageData | null {
-  if (arguments.length < 1) {
-    throw missingRequiredArg("load_cached", "lang_code");
-  }
-  if (arguments.length > 1) {
-    throw positionalTypeError("load_cached", 1, arguments.length);
-  }
-  return coreLoadCached(lang_code);
-}
-
-export interface GenerateLanguageOptions {
-  force?: boolean;
-  force_fields?: Set<string> | string[];
-  timeout?: number;
-  retries?: number;
-  retry_backoff?: number;
-}
-
 export function generate_language(langCode: string, options: GenerateLanguageOptions = {}): LanguageData {
   if (arguments.length < 1) {
-    throw missingRequiredArg("generate_language", "lang_code");
+    throw pythonMissingRequiredArg("generate_language", "lang_code");
   }
   if (arguments.length > 2) {
-    throw positionalTypeError("generate_language", 1, arguments.length);
+    throw pythonPositionalTypeError("generate_language", 1, arguments.length);
   }
   return generateLanguageSync(langCode, options);
 }
@@ -100,10 +69,10 @@ export function generate_language(langCode: string, options: GenerateLanguageOpt
  */
 export function generateLanguageAsync(langCode: string, options: GenerateLanguageOptions = {}): Promise<LanguageData> {
   if (arguments.length < 1) {
-    throw missingRequiredArg("generateLanguageAsync", "lang_code");
+    throw pythonMissingRequiredArg("generateLanguageAsync", "lang_code");
   }
   if (arguments.length > 2 || (arguments.length === 2 && !isPlainObject(options))) {
-    throw positionalTypeError("generateLanguageAsync", 1, arguments.length);
+    throw pythonPositionalTypeError("generateLanguageAsync", 1, arguments.length);
   }
   assertPythonOptionsKeys("generateLanguageAsync", options as Record<string, unknown>, GENERATE_LANGUAGE_OPTION_KEYS);
   return internalGenerateLanguageAsync(langCode, options);
@@ -111,68 +80,12 @@ export function generateLanguageAsync(langCode: string, options: GenerateLanguag
 
 const GENERATE_LANGUAGE_OPTION_KEYS = new Set(["force", "force_fields", "timeout", "retries", "retry_backoff"]);
 
-export function discover_cached(): Record<string, string> {
-  if (arguments.length > 0) {
-    throw positionalTypeError("discover_cached", 0, arguments.length);
-  }
-  return coreDiscoverCached();
-}
-
 export const DEFAULT_TRANSLATE_TIMEOUT = 10;
 export const DEFAULT_TRANSLATE_RETRIES = 1;
 export const DEFAULT_TRANSLATE_RETRY_BACKOFF = 0.5;
 export const MAX_I18N_WORKERS = 8;
 
 const I18N_PROG = process.platform === "win32" ? "python.exe -m rolodexter.i18n" : "python -m rolodexter.i18n";
-const CLI_EOL = process.platform === "win32" ? "\r\n" : "\n";
-
-let brokenPipeExiting = false;
-
-function brokenPipeText(): string {
-  if (process.platform === "win32") {
-    return "error: [Errno 22] Invalid argument\nException ignored while flushing sys.stdout:\nOSError: [Errno 22] Invalid argument\n";
-  }
-  return "error: [Errno 32] Broken pipe\nException ignored while flushing sys.stdout:\nBrokenPipeError: [Errno 32] Broken pipe\n";
-}
-
-function exitBrokenPipe(): never {
-  if (!brokenPipeExiting) {
-    brokenPipeExiting = true;
-    try {
-      writeSync(2, cliText(brokenPipeText()));
-    } catch {
-      // Match Python's best-effort broken-pipe reporting without masking exit.
-    }
-  }
-  process.exit(120);
-}
-
-let brokenPipeHandlerInstalled = false;
-
-function installBrokenPipeHandler(): void {
-  if (brokenPipeHandlerInstalled) {
-    return;
-  }
-  brokenPipeHandlerInstalled = true;
-  process.stdout.on("error", (error: NodeJS.ErrnoException) => {
-    if (error.code === "EPIPE" || error.code === "EINVAL") {
-      exitBrokenPipe();
-    }
-    throw error;
-  });
-}
-
-function cliText(text: string): string {
-  return text.replace(/(?<!\r)\n/g, CLI_EOL);
-}
-
-function writeCliStdout(text: string): void {
-  process.stdout.write(cliText(`${text}\n`));
-}
-
-function writeCliStderr(text: string): void {
-  process.stderr.write(cliText(`${text}\n`));
-}
 
 interface I18nArgs {
   languages?: string;
@@ -230,77 +143,7 @@ function usageLine(): string {
   ].join("\n");
 }
 
-class I18nUsageError extends Error {
-  readonly exitCode = 2;
-}
-
-class I18nHelpError extends Error {
-  constructor(readonly text: string) {
-    super(text);
-  }
-}
-
-function pyRepr(value: string): string {
-  return `'${value.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
-}
-
-function rejectExplicitFlagValue(option: string, value: string | undefined): void {
-  if (value !== undefined) {
-    throw new I18nUsageError(`argument ${option}: ignored explicit argument ${pyRepr(value)}`);
-  }
-}
-
-function optionToken(arg: string, known: string[]): { option: string; value?: string } | undefined {
-  if (!arg.startsWith("--") || arg === "--") {
-    return undefined;
-  }
-  const equalsAt = arg.indexOf("=");
-  const raw = equalsAt === -1 ? arg : arg.slice(0, equalsAt);
-  const matches = known.filter((option) => option.startsWith(raw));
-  if (matches.length === 1) {
-    return { option: matches[0] ?? raw, value: equalsAt === -1 ? undefined : arg.slice(equalsAt + 1) };
-  }
-  if (matches.length > 1) {
-    throw new I18nUsageError(`ambiguous option: ${raw} could match ${matches.join(", ")}`);
-  }
-  throw new I18nUsageError(`unrecognized arguments: ${arg}`);
-}
-
-function takeResolvedValue(argv: string[], index: number, option: string, value: string | undefined): [string, number] {
-  if (value !== undefined) {
-    return [value, index];
-  }
-  const next = argv[index + 1];
-  if (next === undefined || (next.startsWith("-") && !/^-?(?:\d|\.\d)/.test(next))) {
-    throw new I18nUsageError(`argument ${option}: expected one argument`);
-  }
-  return [next, index + 1];
-}
-
-function nonNegativeInt(raw: string, option: string): number {
-  if (!/^[+-]?\d+$/.test(raw)) {
-    throw new I18nUsageError(`argument ${option}: invalid _non_negative_int value: ${pyRepr(raw)}`);
-  }
-  const value = Number(raw);
-  if (value < 0) {
-    throw new I18nUsageError(`argument ${option}: must be non-negative`);
-  }
-  return value;
-}
-
-function nonNegativeFloat(raw: string, option: string): number {
-  if (/^[+-]?(?:nan|inf(?:inity)?)$/i.test(raw)) {
-    return raw.startsWith("-") ? Number.NEGATIVE_INFINITY : raw.toLowerCase().includes("nan") ? Number.NaN : Number.POSITIVE_INFINITY;
-  }
-  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw)) {
-    throw new I18nUsageError(`argument ${option}: invalid _non_negative_float value: ${pyRepr(raw)}`);
-  }
-  const value = Number(raw);
-  if (value < 0) {
-    throw new I18nUsageError(`argument ${option}: must be non-negative`);
-  }
-  return value;
-}
+const makeI18nUsageError = (message: string): CliUsageError => new CliUsageError(message);
 
 function boundedWorkers(requested: number, targetCount: number): number {
   if (targetCount <= 0) {
@@ -321,43 +164,43 @@ function applyI18nOption(
   args: I18nArgs,
 ): number {
   if (option === "--languages") {
-    const [value, next] = takeResolvedValue(argv, i, "--languages", inlineValue);
+    const [value, next] = takeResolvedValue(argv, i, "--languages", inlineValue, makeI18nUsageError);
     args.languages = value;
     return next;
   } else if (option === "--list") {
-    rejectExplicitFlagValue("--list", inlineValue);
+    rejectExplicitFlagValue("--list", inlineValue, makeI18nUsageError);
     args.list = true;
   } else if (option === "--retranslate-fields") {
-    const [value, next] = takeResolvedValue(argv, i, "--retranslate-fields", inlineValue);
+    const [value, next] = takeResolvedValue(argv, i, "--retranslate-fields", inlineValue, makeI18nUsageError);
     args.retranslateFields = value;
     return next;
   } else if (option === "--force") {
-    rejectExplicitFlagValue("--force", inlineValue);
+    rejectExplicitFlagValue("--force", inlineValue, makeI18nUsageError);
     args.force = true;
   } else if (option === "--dry-run") {
-    rejectExplicitFlagValue("--dry-run", inlineValue);
+    rejectExplicitFlagValue("--dry-run", inlineValue, makeI18nUsageError);
     args.dryRun = true;
   } else if (option === "--workers") {
-    const [value, next] = takeResolvedValue(argv, i, "--workers", inlineValue);
-    args.workers = nonNegativeInt(value, "--workers");
+    const [value, next] = takeResolvedValue(argv, i, "--workers", inlineValue, makeI18nUsageError);
+    args.workers = nonNegativeInt(value, "--workers", makeI18nUsageError);
     return next;
   } else if (option === "--timeout") {
-    const [value, next] = takeResolvedValue(argv, i, "--timeout", inlineValue);
-    args.timeout = nonNegativeFloat(value, "--timeout");
+    const [value, next] = takeResolvedValue(argv, i, "--timeout", inlineValue, makeI18nUsageError);
+    args.timeout = nonNegativeFloat(value, "--timeout", makeI18nUsageError);
     return next;
   } else if (option === "--retries") {
-    const [value, next] = takeResolvedValue(argv, i, "--retries", inlineValue);
-    args.retries = nonNegativeInt(value, "--retries");
+    const [value, next] = takeResolvedValue(argv, i, "--retries", inlineValue, makeI18nUsageError);
+    args.retries = nonNegativeInt(value, "--retries", makeI18nUsageError);
     return next;
   } else if (option === "--retry-backoff") {
-    const [value, next] = takeResolvedValue(argv, i, "--retry-backoff", inlineValue);
-    args.retry_backoff = nonNegativeFloat(value, "--retry-backoff");
+    const [value, next] = takeResolvedValue(argv, i, "--retry-backoff", inlineValue, makeI18nUsageError);
+    args.retry_backoff = nonNegativeFloat(value, "--retry-backoff", makeI18nUsageError);
     return next;
   } else if (option === "--verbose" || arg === "-v") {
-    rejectExplicitFlagValue(option === "--verbose" ? "--verbose" : "-v", inlineValue);
+    rejectExplicitFlagValue(option === "--verbose" ? "--verbose" : "-v", inlineValue, makeI18nUsageError);
     // Kept for Python CLI argument parity.
   } else {
-    throw new I18nUsageError(`unrecognized arguments: ${arg}`);
+    throw makeI18nUsageError(`unrecognized arguments: ${arg}`);
   }
   return i;
 }
@@ -390,16 +233,16 @@ function parseArgs(argv: string[]): I18nArgs {
     if (arg === "--") {
       const rest = argv.slice(i + 1);
       if (rest.length > 0) {
-        throw new I18nUsageError(`unrecognized arguments: -- ${rest.join(" ")}`);
+        throw makeI18nUsageError(`unrecognized arguments: -- ${rest.join(" ")}`);
       }
       break;
     }
-    const resolved = optionToken(arg, knownOptions);
+    const resolved = optionToken(arg, knownOptions, makeI18nUsageError);
     const option = resolved?.option ?? arg;
     const inlineValue = resolved?.value;
     if (option === "--help" || arg === "-h") {
-      rejectExplicitFlagValue("--help", inlineValue);
-      throw new I18nHelpError(usage());
+      rejectExplicitFlagValue("--help", inlineValue, makeI18nUsageError);
+      throw new CliHelpError(usage());
     }
     i = applyI18nOption(argv, i, arg, option, inlineValue, args);
   }
@@ -428,7 +271,7 @@ function retranslateFields(raw: string | undefined): Set<string> | undefined {
   const known = translatableFields();
   const unknown = requested.filter((field) => !known.has(field));
   if (unknown.length > 0) {
-    throw new I18nUsageError(
+    throw makeI18nUsageError(
       `argument --retranslate-fields: unknown or untranslated field(s): ${unknown.map(pyRepr).join(", ")}`,
     );
   }
@@ -454,18 +297,18 @@ async function mainWithArgs(argv = process.argv.slice(2)): Promise<number> {
   try {
     args = parseArgs(argv);
   } catch (error) {
-    if (error instanceof I18nHelpError) {
-      writeCliStdout(error.text);
+    if (error instanceof CliHelpError) {
+      logStdout(error.text);
       return 0;
     }
     throw error;
   }
 
   if (args.list) {
-    writeCliStdout(`Supported languages (${Object.keys(SUPPORTED_LANGUAGES).length}):\n`);
+    logStdout(`Supported languages (${Object.keys(SUPPORTED_LANGUAGES).length}):\n`);
     for (const [code, [, name]] of Object.entries(SUPPORTED_LANGUAGES).sort()) {
       const status = load_cached(code) ? "cached" : "not generated";
-      writeCliStdout(`  ${code.padEnd(5)}  ${name.padEnd(25)}  [${status}]`);
+      logStdout(`  ${code.padEnd(5)}  ${name.padEnd(25)}  [${status}]`);
     }
     return 0;
   }
@@ -473,22 +316,31 @@ async function mainWithArgs(argv = process.argv.slice(2)): Promise<number> {
   const languages = targetLanguages(args.languages);
   const force_fields = retranslateFields(args.retranslateFields);
 
-  writeCliStdout(`\nGenerating ${languages.length} language(s)...`);
+  if (!args.dryRun) {
+    try {
+      await ensureTranslatorAvailable();
+    } catch (error) {
+      logStdout(`ERROR: ${(error as Error).message}`);
+      return 1;
+    }
+  }
+
+  logStdout(`\nGenerating ${languages.length} language(s)...`);
   if (args.dryRun) {
     const cacheDirs = get_all_cache_dirs();
-    writeCliStdout(`  Existing cache dirs: ${cacheDirs.length ? cacheDirs.join(", ") : "none"}\n`);
+    logStdout(`  Existing cache dirs: ${cacheDirs.length ? cacheDirs.join(", ") : "none"}\n`);
     for (const code of languages) {
       const [, name] = SUPPORTED_LANGUAGES[code] ?? [code, code];
       const cached = load_cached(code);
       const status = cached ? "cached" : "would generate";
       const fieldCount = Object.keys(cached?.fields ?? {}).length;
-      writeCliStdout(`  [${code}] ${name}: ${status} (${fieldCount} fields)`);
+      logStdout(`  [${code}] ${name}: ${status} (${fieldCount} fields)`);
     }
-    writeCliStdout("\nDone.");
+    logStdout("\nDone.");
     return 0;
   }
 
-  writeCliStdout(`  Cache dir: ${get_cache_dir()}\n`);
+  logStdout(`  Cache dir: ${get_cache_dir()}\n`);
   const failures: Array<[string, string]> = [];
   const incomplete: string[] = [];
   let nextLanguage = 0;
@@ -508,28 +360,28 @@ async function mainWithArgs(argv = process.argv.slice(2)): Promise<number> {
       if (data.failed_fields?.length) {
         incomplete.push(code);
       }
-      writeCliStdout(languageResultLine(code, data));
+      logStdout(languageResultLine(code, data));
     } catch (error) {
       failures.push([code, (error as Error).message]);
-      writeCliStdout(`  [${code}] FAILED: ${(error as Error).message}`);
+      logStdout(`  [${code}] FAILED: ${(error as Error).message}`);
     }
   }
   }
   await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
   if (incomplete.length > 0) {
-    writeCliStdout(`\nIncomplete ${incomplete.length} language(s): ${incomplete.sort().join(", ")}; run again to retry the failed fields.`);
+    logStdout(`\nIncomplete ${incomplete.length} language(s): ${incomplete.sort().join(", ")}; run again to retry the failed fields.`);
   }
   if (failures.length > 0) {
-    writeCliStdout(`\nFailed ${failures.length} language(s):`);
+    logStdout(`\nFailed ${failures.length} language(s):`);
     for (const [code, error] of failures) {
-      writeCliStdout(`  [${code}] ${error}`);
+      logStdout(`  [${code}] ${error}`);
     }
     return 1;
   }
   if (incomplete.length > 0) {
     return 2;
   }
-  writeCliStdout("\nDone.");
+  logStdout("\nDone.");
   return 0;
 }
 
@@ -550,13 +402,13 @@ if (runningAsMain(import.meta.url)) {
     .catch((error: unknown) => {
       const message = (error as Error).message;
       if (message.startsWith("usage:")) {
-        writeCliStdout(message);
+        logStdout(message);
         process.exitCode = 0;
-      } else if (error instanceof I18nUsageError) {
-        writeCliStderr(`${usageLine()}\n${I18N_PROG}: error: ${message}`);
+      } else if (error instanceof CliUsageError) {
+        logStderr(`${usageLine()}\n${I18N_PROG}: error: ${message}`);
         process.exitCode = error.exitCode;
       } else {
-        writeCliStdout(`ERROR: ${message}`);
+        logStdout(`ERROR: ${message}`);
         process.exitCode = 1;
       }
     });

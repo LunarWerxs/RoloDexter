@@ -308,19 +308,16 @@ const PYTHON_WHITESPACE_CLASS = `[${[...PYTHON_WHITESPACE]
   .map((codePoint) => `\\u${codePoint.toString(16).padStart(4, "0")}`)
   .join("")}]+`;
 
-/** A fresh global regex per call: a /g regex carries lastIndex between uses. */
-function pySpaceRun(): RegExp {
-  return new RegExp(PYTHON_WHITESPACE_CLASS, "g");
-}
+const PYTHON_WHITESPACE_RE = new RegExp(PYTHON_WHITESPACE_CLASS, "g");
 
 /** `re.sub(r"\s+", " ", value)` with Python's whitespace set. */
 function pyCollapseSpace(value: string): string {
-  return value.replace(pySpaceRun(), " ");
+  return value.replace(PYTHON_WHITESPACE_RE, " ");
 }
 
 /** `value.split()` / `re.split(r"\s+", value)` with Python's whitespace set. */
 function pySplitSpace(value: string): string[] {
-  return value.split(pySpaceRun());
+  return value.split(PYTHON_WHITESPACE_RE);
 }
 
 /** `str.strip()`: trim by Python's whitespace set, not JavaScript's. */

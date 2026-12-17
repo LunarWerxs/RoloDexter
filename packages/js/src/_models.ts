@@ -147,6 +147,7 @@ export interface MapPayloadOptions {
   extract_embedded_phones?: boolean;
   strict?: boolean;
   confidence_threshold?: number;
+  normalize?: boolean | null;
 }
 
 export interface ProfileOptions extends Omit<MapPayloadOptions, "service"> {

@@ -1,4 +1,4 @@
-# rolodexter.core.ContactMapper  api-hash c58c6083
+# rolodexter.core.ContactMapper  api-hash 25cb9625
 class ContactMapper
   constructor(options?: ContactMapperOptions): ContactMapper
   cache_info(): { size: number; max_size: number | null; cacheable_pipeline: boolean; }

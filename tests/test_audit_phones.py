@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+import rolodexter._phone as phone_mod
 from rolodexter._phone import format_e164, parse
 
 _CASES = [
@@ -38,3 +39,24 @@ def test_m8_full_us_number_still_normalizes() -> None:
 )
 def test_l25_extension_kept_as_ext_suffix(raw: str, region: str | None) -> None:
     assert format_e164(raw, region) == "+14155550100;ext=123"
+
+
+def test_f06_invalid_phone_without_dialout_parses_only_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_parse_full = phone_mod._parse_full
+    calls: list[tuple[str, str | None]] = []
+
+    def counting_parse(text: str, default_region: str | None) -> object:
+        calls.append((text, default_region))
+        return real_parse_full(text, default_region)
+
+    monkeypatch.setattr(phone_mod, "_parse_full", counting_parse)
+
+    assert parse("not-a-phone-number", "US") is None
+    assert len(calls) == 1
+
+    calls.clear()
+    parsed = parse("00 44 20 7946 0958", "US")
+    assert parsed is not None and parsed.e164 == "+442079460958"
+    assert len(calls) == 2

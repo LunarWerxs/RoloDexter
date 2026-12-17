@@ -5,7 +5,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ContactMapper, MappingSchema, PatternLoadError } from "../src/index.js";
+import {
+  ContactMapper,
+  ExactMatchStrategy,
+  HeuristicMatchStrategy,
+  MappingSchema,
+  PatternLoadError,
+  PatternRegistry,
+} from "../src/index.js";
 
 const HEADERS = ["First Name", "Mobile Phone", "Whatever"];
 const ROW = { "First Name": "Jane", "Mobile Phone": "(202) 555-0143", Whatever: "x" };
@@ -122,4 +129,28 @@ test("from_dict refuses a plan it cannot honor", () => {
     () => MappingSchema.from_dict(null as unknown as Record<string, unknown>, new ContactMapper()),
     PatternLoadError,
   );
+});
+
+test("F-09: from_dict emits rolodexterWarning when mapper pipeline is not cacheable", () => {
+  const reg = new PatternRegistry();
+  const mapper = new ContactMapper({
+    strategies: [new HeuristicMatchStrategy(), new ExactMatchStrategy(reg)],
+  });
+  assert.equal(mapper.cache_info().cacheable_pipeline, false);
+
+  const plan = new ContactMapper().compile_schema(["First Name"]).to_dict();
+  const seen: string[] = [];
+  const listener = (warning: Error): void => {
+    if (warning.name === "RolodexterWarning") {
+      seen.push(warning.message);
+    }
+  };
+  process.on("rolodexterWarning" as "warning", listener);
+  try {
+    MappingSchema.from_dict(plan, mapper);
+  } finally {
+    process.off("rolodexterWarning" as "warning", listener);
+  }
+  assert.equal(seen.length, 1);
+  assert.match(seen[0]!, /MappingSchema\.from_dict:.*not cacheable/);
 });

@@ -1,14 +1,28 @@
 #!/usr/bin/env node
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { closeSync, createWriteStream, existsSync, openSync, readFileSync, readSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, createWriteStream, existsSync, openSync, readFileSync, readSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { WriteStream } from "node:fs";
 import { inspect } from "node:util";
 
 import { stringify as stringifyCsv } from "csv-stringify/sync";
 
-import { setOwnProperty } from "./_pycompat.js";
+import {
+  CliHelpError,
+  CliUsageError,
+  cliText,
+  installBrokenPipeHandler,
+  logStderr,
+  logStdout,
+  nonNegativeInt as sharedNonNegativeInt,
+  optionToken as sharedOptionToken,
+  parseCliFloat,
+  rejectExplicitFlagValue as sharedRejectExplicitFlagValue,
+  takeResolvedValue as sharedTakeResolvedValue,
+  writeStdout,
+} from "./_cli.js";
+import { pyRepr, pythonTypeName, setOwnProperty } from "./_pycompat.js";
 import { runningAsMain } from "./_runtime.js";
 import {
   CanonicalField,
@@ -30,7 +44,6 @@ const MAX_SUMMARY_COLUMNS = 20;
 // from 1 (the run itself failed) so a caller can tell "nothing was produced"
 // from "output written, but some rows did not make it".
 const EXIT_PARTIAL = 2;
-const CLI_EOL = process.platform === "win32" ? "\r\n" : "\n";
 // Accepted --encoding names (case-insensitive) -> the name used in messages.
 // UTF-8 always tolerates a leading byte-order mark, as Excel writes one.
 const ENCODING_NAMES: ReadonlyMap<string, InputEncoding> = new Map<string, InputEncoding>([
@@ -52,33 +65,7 @@ const READ_CHUNK_BYTES = 65_536;
 // Bytes cp1252 leaves undefined; Python's cp1252 codec rejects them.
 const CP1252_UNDEFINED = new Set([0x81, 0x8d, 0x8f, 0x90, 0x9d]);
 
-let brokenPipeExiting = false;
-
-function brokenPipeText(): string {
-  if (process.platform === "win32") {
-    return "error: [Errno 22] Invalid argument\nException ignored while flushing sys.stdout:\nOSError: [Errno 22] Invalid argument\n";
-  }
-  return "error: [Errno 32] Broken pipe\nException ignored while flushing sys.stdout:\nBrokenPipeError: [Errno 32] Broken pipe\n";
-}
-
-function exitBrokenPipe(): never {
-  if (!brokenPipeExiting) {
-    brokenPipeExiting = true;
-    try {
-      writeSync(2, cliText(brokenPipeText()));
-    } catch {
-      // Match Python's best-effort broken-pipe reporting without masking exit.
-    }
-  }
-  process.exit(120);
-}
-
-process.stdout.on("error", (error: NodeJS.ErrnoException) => {
-  if (error.code === "EPIPE" || error.code === "EINVAL") {
-    exitBrokenPipe();
-  }
-  throw error;
-});
+installBrokenPipeHandler();
 
 type Format = "auto" | "csv" | "json" | "jsonl";
 type OnError = "fail" | "skip" | "quarantine";
@@ -114,7 +101,7 @@ interface MapArgs {
   output?: string;
   format: Format;
   inFormat: Format;
-  region: string;
+  region?: string;
   languages?: string;
   strict: boolean;
   minConfidence: number;
@@ -157,36 +144,6 @@ interface ProfileArgs {
   maxJsonInputBytes: number | null;
   encoding: InputEncoding;
   delimiter?: string;
-}
-
-class CliUsageError extends Error {
-  readonly exitCode = 2;
-}
-
-class CliHelpError extends Error {
-  constructor(readonly text: string) {
-    super(text);
-  }
-}
-
-function cliText(text: string): string {
-  return text.replace(/(?<!\r)\n/g, CLI_EOL);
-}
-
-function writeStdout(text: string): void {
-  process.stdout.write(cliText(text));
-}
-
-function writeStderr(text: string): void {
-  process.stderr.write(cliText(text));
-}
-
-function logStdout(text = ""): void {
-  writeStdout(`${text}\n`);
-}
-
-function logStderr(text = ""): void {
-  writeStderr(`${text}\n`);
 }
 
 function usage(): string {
@@ -415,34 +372,11 @@ function optionalLimit(value: number): number | null {
 }
 
 function asNonNegativeInt(raw: string, option: string, usageText: string, prog: string): number {
-  if (!/^[+-]?\d+$/.test(raw)) {
-    throw usageError(usageText, prog, `argument ${option}: invalid _non_negative_int value: ${pyRepr(raw)}`);
-  }
-  if (raw.startsWith("-")) {
-    throw usageError(usageText, prog, `argument ${option}: must be non-negative`);
-  }
-  return Number(raw);
+  return sharedNonNegativeInt(raw, option, (message) => usageError(usageText, prog, message));
 }
 
 function asFloat(raw: string, option: string, usageText: string, prog: string): number {
-  if (/^[+-]?(?:nan|inf(?:inity)?)$/i.test(raw)) {
-    return raw.startsWith("-") ? Number.NEGATIVE_INFINITY : raw.toLowerCase().includes("nan") ? Number.NaN : Number.POSITIVE_INFINITY;
-  }
-  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw)) {
-    throw usageError(usageText, prog, `argument ${option}: invalid float value: ${pyRepr(raw)}`);
-  }
-  return Number(raw);
-}
-
-function pyRepr(value: string): string {
-  const quote = value.includes("'") && !value.includes("\"") ? "\"" : "'";
-  const escaped = value
-    .replace(/\\/g, "\\\\")
-    .replace(/\n/g, "\\n")
-    .replace(/\r/g, "\\r")
-    .replace(/\t/g, "\\t")
-    .replace(new RegExp(quote, "g"), `\\${quote}`);
-  return `${quote}${escaped}${quote}`;
+  return parseCliFloat(raw, option, "float", (message) => usageError(usageText, prog, message));
 }
 
 function resolvedHelpOption(arg: string, usageText: string, prog: string): boolean {
@@ -501,7 +435,7 @@ function parseOverrides(raw: string[] | undefined): Record<string, string> | und
 }
 
 interface BuildMapperArgs {
-  region: string;
+  region?: string;
   languages?: string;
   normalize?: boolean;
   strict?: boolean;
@@ -511,7 +445,7 @@ interface BuildMapperArgs {
 
 function buildMapper(args: BuildMapperArgs): ContactMapper {
   return new ContactMapper({
-    default_region: args.region,
+    default_region: args.region ?? "US",
     languages: parseLanguages(args.languages),
     normalize: args.normalize ?? true,
     strict: args.strict ?? false,
@@ -521,9 +455,7 @@ function buildMapper(args: BuildMapperArgs): ContactMapper {
 }
 
 function rejectExplicitFlagValue(option: string, value: string | undefined, usageText: string, prog: string): void {
-  if (value !== undefined) {
-    throw usageError(usageText, prog, `argument ${option}: ignored explicit argument ${pyRepr(value)}`);
-  }
+  sharedRejectExplicitFlagValue(option, value, (message) => usageError(usageText, prog, message));
 }
 
 function fileNotFoundMessage(path: string): string {
@@ -539,33 +471,20 @@ function optionToken(
   usageText: string,
   prog: string,
 ): { option: string; value?: string } | undefined {
-  if (!arg.startsWith("--") || arg === "--") {
-    return undefined;
-  }
-  const equalsAt = arg.indexOf("=");
-  const raw = equalsAt === -1 ? arg : arg.slice(0, equalsAt);
-  const matches = known.filter((option) => option.startsWith(raw));
-  if (matches.length === 1) {
-    return { option: matches[0] ?? raw, value: equalsAt === -1 ? undefined : arg.slice(equalsAt + 1) };
-  }
-  if (matches.length > 1) {
-    throw usageError(usageText, prog, `ambiguous option: ${raw} could match ${matches.join(", ")}`);
-  }
-  if ((prog === "rolodexter map" || prog === "rolodexter explain") && raw.startsWith("--")) {
-    throw usageError(rootUsageLine(), "rolodexter", `unrecognized arguments: ${arg}`);
-  }
-  throw usageError(usageText, prog, `unrecognized arguments: ${arg}`);
+  return sharedOptionToken(
+    arg,
+    known,
+    (message) => usageError(usageText, prog, message),
+    (fullArg, raw) => (
+      (prog === "rolodexter map" || prog === "rolodexter explain") && raw.startsWith("--")
+        ? usageError(rootUsageLine(), "rolodexter", `unrecognized arguments: ${fullArg}`)
+        : usageError(usageText, prog, `unrecognized arguments: ${fullArg}`)
+    ),
+  );
 }
 
 function takeResolvedValue(argv: string[], index: number, option: string, value: string | undefined, usageText: string, prog: string): [string, number] {
-  if (value !== undefined) {
-    return [value, index];
-  }
-  const next = argv[index + 1];
-  if (next === undefined || (next.startsWith("-") && !/^-?(?:\d|\.\d)/.test(next))) {
-    throw usageError(usageText, prog, `argument ${option}: expected one argument`);
-  }
-  return [next, index + 1];
+  return sharedTakeResolvedValue(argv, index, option, value, (message) => usageError(usageText, prog, message));
 }
 
 function validateFormat(value: string, option: string, usageText: string, prog: string): Format {
@@ -768,7 +687,6 @@ function parseMapArgs(argv: string[]): MapArgs {
     input: "",
     format: "auto",
     inFormat: "auto",
-    region: "US",
     strict: false,
     minConfidence: 0,
     normalize: true,
@@ -1225,7 +1143,7 @@ function* readCsvRecords(path: string, options: TextInputOptions): Generator<str
 }
 
 function csvRecordLineSpan(record: string[]): number {
-  return Math.max(1, record.reduce((total, field) => total + (field.match(/\n/g)?.length ?? 0), 0));
+  return 1 + record.reduce((total, field) => total + (field.match(/\r\n|\r|\n/g)?.length ?? 0), 0);
 }
 
 /**
@@ -1260,7 +1178,7 @@ function dedupeHeaders(rawHeaders: string[]): [string[], number] {
  * Row 1 is treated as data when at least one cell parses as an email, a
  * phone number or a URL - things that are values, never column names.
  */
-function looksLikeDataNotHeaders(headers: string[], mapper: ContactMapper): boolean {
+function looksLikeDataNotHeaders(headers: string[], mapper: ContactMapper, defaultRegion?: string): boolean {
   if (headers.length === 0) {
     return false;
   }
@@ -1269,7 +1187,7 @@ function looksLikeDataNotHeaders(headers: string[], mapper: ContactMapper): bool
     if (!cell) {
       continue;
     }
-    const match = mapper.identify("__header_probe__", { value: cell });
+    const match = mapper.identify("__header_probe__", { value: cell, default_region: defaultRegion });
     if (match.strategy === "heuristic" && ["email", "phone", "website"].includes(match.canonical)) {
       return true;
     }
@@ -1383,10 +1301,11 @@ function parsePythonJson(raw: string): unknown {
   return revivePythonJsonConstants(JSON.parse(rewritten) as unknown);
 }
 
-function* readCsvRows(path: string, options: TextInputOptions, mapper?: ContactMapper): Generator<InputRow | RowFailure> {
+function* readCsvRows(path: string, options: TextInputOptions, mapper?: ContactMapper, defaultRegion?: string): Generator<InputRow | RowFailure> {
   let headers: string[] | undefined;
-  let lineNumber = 1;
+  let lineNumber = 0;
   for (const record of readCsvRecords(path, options)) {
+    lineNumber += csvRecordLineSpan(record);
     if (headers === undefined) {
       const rawHeaders = record.map(String);
       const [deduped, renamed] = dedupeHeaders(rawHeaders);
@@ -1394,14 +1313,13 @@ function* readCsvRows(path: string, options: TextInputOptions, mapper?: ContactM
       if (renamed > 0) {
         logStderr(`warning: ${renamed} duplicate column name(s) in ${path} were renamed with a __N suffix so no column is lost`);
       }
-      if (mapper && looksLikeDataNotHeaders(rawHeaders, mapper)) {
+      if (mapper && looksLikeDataNotHeaders(rawHeaders, mapper, defaultRegion)) {
         logStderr(
           `warning: the first row of ${path} looks like DATA, not column names - it has been consumed as the header row and that record will not appear in the output. Add a header row, or re-export with one.`,
         );
       }
       continue;
     }
-    lineNumber += csvRecordLineSpan(record);
     if (record.length === 0) {
       // A blank line is not an empty contact; the Python CLI skips it too.
       continue;
@@ -1506,9 +1424,10 @@ function* readRows(
   maxJsonBytes: number | null,
   options: TextInputOptions,
   mapper?: ContactMapper,
+  defaultRegion?: string,
 ): Generator<InputRow | RowFailure> {
   if (format === "csv") {
-    yield* readCsvRows(path, options, mapper);
+    yield* readCsvRows(path, options, mapper, defaultRegion);
     return;
   }
   if (format === "jsonl") {
@@ -1522,28 +1441,6 @@ function reportExtraCells(path: string, readStats: ReadStats): void {
   if (readStats.extraCells) {
     logStderr(`warning: ${readStats.extraCells} extra cell(s) in ${readStats.extraCellRows} row(s) of ${path} had no header column and were dropped`);
   }
-}
-
-function pythonTypeName(value: unknown): string {
-  if (value === null) {
-    return "NoneType";
-  }
-  if (Array.isArray(value)) {
-    return "list";
-  }
-  if (typeof value === "number") {
-    return Number.isInteger(value) ? "int" : "float";
-  }
-  if (typeof value === "string") {
-    return "str";
-  }
-  if (typeof value === "boolean") {
-    return "bool";
-  }
-  if (typeof value === "object") {
-    return "dict";
-  }
-  return typeof value;
 }
 
 /** Python's str() for the scalar values a mapped list can hold. */
@@ -1809,22 +1706,40 @@ interface TextWriter {
   abort(): Promise<void>;
 }
 
-function waitForDrain(stream: WriteStream): Promise<void> {
+function waitForDrain(stream: WriteStream, getError: () => Error | undefined): Promise<void> {
+  const existingError = getError();
+  if (existingError) {
+    return Promise.reject(existingError);
+  }
+  if (stream.destroyed) {
+    return Promise.reject(new Error("write stream destroyed before drain"));
+  }
   return new Promise((resolve, reject) => {
     const cleanup = () => {
       stream.off("drain", onDrain);
       stream.off("error", onError);
+      stream.off("close", onClose);
     };
     const onDrain = () => {
       cleanup();
-      resolve();
+      const error = getError();
+      if (error) {
+        reject(error);
+      } else {
+        resolve();
+      }
     };
     const onError = (error: Error) => {
       cleanup();
       reject(error);
     };
+    const onClose = () => {
+      cleanup();
+      reject(getError() ?? new Error("write stream closed before drain"));
+    };
     stream.once("drain", onDrain);
     stream.once("error", onError);
+    stream.once("close", onClose);
   });
 }
 
@@ -1847,32 +1762,75 @@ function createTextWriter(path: string | undefined): TextWriter {
 
   const temp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
   const stream = createWriteStream(temp, { encoding: "utf8", flags: "wx" });
-  stream.on("error", () => {
-    // Python's atomic context cleanup reports the original row error only.
+  let streamError: Error | undefined;
+  stream.on("error", (error: Error) => {
+    // Capture async open/write failures and avoid unhandled 'error' events.
+    streamError ??= error;
   });
-  let closed = false;
+  let finished = false;
   return {
     async write(text: string): Promise<void> {
+      if (streamError) {
+        throw streamError;
+      }
+      if (stream.destroyed) {
+        throw new Error("write after stream destroyed");
+      }
       if (!stream.write(text)) {
-        await waitForDrain(stream);
+        await waitForDrain(stream, () => streamError);
+      }
+      if (streamError) {
+        throw streamError;
       }
     },
     async close(): Promise<void> {
-      if (closed) {
+      if (finished) {
         return;
       }
-      closed = true;
+      if (streamError) {
+        throw streamError;
+      }
+      if (stream.destroyed) {
+        throw new Error("write stream destroyed before close");
+      }
       await new Promise<void>((resolve, reject) => {
-        stream.once("error", reject);
-        stream.end(resolve);
+        const cleanup = () => {
+          stream.off("error", onError);
+          stream.off("close", onClose);
+          stream.off("finish", onFinish);
+        };
+        const onFinish = () => {
+          cleanup();
+          if (streamError) {
+            reject(streamError);
+          } else {
+            resolve();
+          }
+        };
+        const onError = (error: Error) => {
+          cleanup();
+          reject(error);
+        };
+        const onClose = () => {
+          cleanup();
+          reject(streamError ?? new Error("write stream closed before finish"));
+        };
+        stream.once("error", onError);
+        stream.once("close", onClose);
+        stream.once("finish", onFinish);
+        stream.end();
       });
+      if (streamError) {
+        throw streamError;
+      }
       renameSync(temp, path);
+      finished = true;
     },
     async abort(): Promise<void> {
-      if (closed) {
+      if (finished) {
         return;
       }
-      closed = true;
+      finished = true;
       stream.destroy();
       try {
         unlinkSync(temp);
@@ -2015,6 +1973,7 @@ async function processMapRow(
   item: InputRow | RowFailure,
   args: MapArgs,
   mapper: ContactMapper,
+  effectiveRegion: string,
   stats: MapStats,
   seenKeys: Map<string, number>,
   sideWriters: SideWriters,
@@ -2030,7 +1989,10 @@ async function processMapRow(
   }
   let result: MappingResult;
   try {
-    result = mapper.map_payload(item.data, { extract_embedded_phones: args.embeddedPhones });
+    result = mapper.map_payload(item.data, {
+      extract_embedded_phones: args.embeddedPhones,
+      default_region: effectiveRegion,
+    });
   } catch (error) {
     // Only the mapping errors --on-error is for; anything else is a bug and
     // must stop the run, not skip every row.
@@ -2176,6 +2138,7 @@ async function commandMap(argv: string[]): Promise<number> {
     throw new Error(fileNotFoundMessage(args.input));
   }
 
+  let schema: MappingSchema | undefined;
   if (args.schemaIn) {
     if (!existsSync(args.schemaIn)) {
       throw new Error(fileNotFoundMessage(args.schemaIn));
@@ -2187,8 +2150,11 @@ async function commandMap(argv: string[]): Promise<number> {
     } catch (error) {
       throw new Error(pythonJsonDecodeMessage(schemaText, error as Error));
     }
-    MappingSchema.from_dict(data as Record<string, unknown>, mapper);
+    schema = MappingSchema.from_dict(data as Record<string, unknown>, mapper);
   }
+  const effectiveRegion = args.region !== undefined
+    ? args.region
+    : (schema?.default_region !== undefined && schema.default_region !== null ? schema.default_region : "US");
 
   const quarantinePath = resolveQuarantinePath(args);
   checkDuplicatesPath(args, quarantinePath);
@@ -2196,7 +2162,7 @@ async function commandMap(argv: string[]): Promise<number> {
   const stats: MapStats = { failed: 0, duplicates: 0, droppedHeaders: new Map(), lowConfidence: new Map(), headersSeen: new Set() };
   const seenKeys = new Map<string, number>();
   const readStats: ReadStats = { extraCells: 0, extraCellRows: 0 };
-  const items = readRows(args.input, inputFormat, args.maxJsonInputBytes, { encoding: args.encoding, delimiter: args.delimiter, readStats }, mapper);
+  const items = readRows(args.input, inputFormat, args.maxJsonInputBytes, { encoding: args.encoding, delimiter: args.delimiter, readStats }, mapper, effectiveRegion);
   const results: MappingResult[] = [];
   let count = 0;
   const streamJsonl = outputFormat === "jsonl";
@@ -2208,9 +2174,11 @@ async function commandMap(argv: string[]): Promise<number> {
 
   try {
     for (const item of items) {
-      count += await processMapRow(item, args, mapper, stats, seenKeys, sideWriters, streamJsonl, outputWriter, results, outputFormat);
+      count += await processMapRow(item, args, mapper, effectiveRegion, stats, seenKeys, sideWriters, streamJsonl, outputWriter, results, outputFormat);
     }
 
+    await sideWriters.duplicates?.close();
+    await sideWriters.quarantine?.close();
     if (streamJsonl) {
       await closeTextWriter(outputWriter);
     } else {
@@ -2218,8 +2186,6 @@ async function commandMap(argv: string[]): Promise<number> {
       writeAtomic(args.output, output, outputFormat === "csv");
       count = results.length;
     }
-    await sideWriters.quarantine?.close();
-    await sideWriters.duplicates?.close();
   } catch (error) {
     await abortTextWriter(outputWriter);
     await sideWriters.quarantine?.abort();
@@ -2228,8 +2194,8 @@ async function commandMap(argv: string[]): Promise<number> {
   }
 
   if (args.schemaOut) {
-    const schema = mapper.compile_schema([...stats.headersSeen]);
-    writeAtomic(args.schemaOut, `${pythonModelJson(schema.to_dict())}\n`);
+    const outSchema = mapper.compile_schema([...stats.headersSeen], { default_region: effectiveRegion });
+    writeAtomic(args.schemaOut, `${pythonModelJson(outSchema.to_dict())}\n`);
   }
 
   if (!args.keepUnmapped) {
@@ -2312,6 +2278,7 @@ async function commandProfile(argv: string[]): Promise<number> {
     profile = mapper.profile(rows(), {
       max_rows: maxRows,
       extract_embedded_phones: args.embeddedPhones,
+      normalize: !args.noNormalize,
     });
   } finally {
     // --max-rows stops early: close the file the reader still holds open.

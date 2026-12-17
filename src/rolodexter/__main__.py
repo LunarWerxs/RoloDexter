@@ -249,7 +249,12 @@ def _dedupe_headers(raw_headers: list[str]) -> tuple[list[str], int]:
     return out, renamed
 
 
-def _looks_like_data_not_headers(headers: list[str], mapper: ContactMapper) -> bool:
+def _looks_like_data_not_headers(
+    headers: list[str],
+    mapper: ContactMapper,
+    *,
+    default_region: str | None = None,
+) -> bool:
     """True if the first CSV row looks like a contact rather than column names.
 
     Exporting without a header row is a routine mistake whose failure mode
@@ -264,7 +269,9 @@ def _looks_like_data_not_headers(headers: list[str], mapper: ContactMapper) -> b
         cell = (header or "").strip()
         if not cell:
             continue
-        match = mapper.identify("__header_probe__", value=cell)
+        match = mapper.identify(
+            "__header_probe__", value=cell, default_region=default_region
+        )
         if match.strategy == "heuristic" and match.canonical in {
             "email",
             "phone",
@@ -281,6 +288,7 @@ def _read_csv_rows(
     encoding: str = DEFAULT_ENCODING,
     delimiter: str | None = None,
     read_stats: _ReadStats | None = None,
+    default_region: str | None = None,
 ) -> Iterator[_InputRow | _RowFailure]:
     """Yield rows from a CSV, preserving duplicate columns and flagging no-header files."""
     delim = _csv_delimiter(path, delimiter, encoding)
@@ -297,7 +305,9 @@ def _read_csv_rows(
                 "renamed with a __N suffix so no column is lost",
                 file=sys.stderr,
             )
-        if mapper is not None and _looks_like_data_not_headers(raw_headers, mapper):
+        if mapper is not None and _looks_like_data_not_headers(
+            raw_headers, mapper, default_region=default_region
+        ):
             print(
                 f"warning: the first row of {path} looks like DATA, not column "
                 "names - it has been consumed as the header row and that record "
@@ -329,6 +339,7 @@ def _read_row_items(
     encoding: str = DEFAULT_ENCODING,
     delimiter: str | None = None,
     read_stats: _ReadStats | None = None,
+    default_region: str | None = None,
 ) -> Iterator[_InputRow | _RowFailure]:
     """Yield rows or row-level failures from *path* in the given *fmt*.
 
@@ -344,6 +355,7 @@ def _read_row_items(
             encoding=encoding,
             delimiter=delimiter,
             read_stats=read_stats,
+            default_region=default_region,
         )
     except UnicodeDecodeError as exc:
         raise ValueError(_decode_error_message(path, encoding)) from exc
@@ -358,6 +370,7 @@ def _read_decoded_items(
     encoding: str,
     delimiter: str | None,
     read_stats: _ReadStats | None,
+    default_region: str | None = None,
 ) -> Iterator[_InputRow | _RowFailure]:
     codec = _PYTHON_CODECS[encoding]
     if fmt == "csv":
@@ -367,6 +380,7 @@ def _read_decoded_items(
             encoding=encoding,
             delimiter=delimiter,
             read_stats=read_stats,
+            default_region=default_region,
         )
     elif fmt == "jsonl":
         with open(path, encoding=codec) as fh:
@@ -644,6 +658,7 @@ def _map_row_items(
     extract_embedded_phones: bool,
     on_error: str,
     stats: _MapStats,
+    default_region: str | None = None,
     quarantine_out: _LazyJsonlWriter | None = None,
     dedupe: bool = False,
     duplicates_out: _LazyJsonlWriter | None = None,
@@ -664,6 +679,7 @@ def _map_row_items(
             result = mapper.map_payload(
                 item.data,
                 extract_embedded_phones=extract_embedded_phones,
+                default_region=default_region,
             )
             stats.note_result(result)
             if dedupe:
@@ -769,7 +785,7 @@ def _parse_overrides(raw: list[str] | None) -> dict[str, str] | None:
 def _build_mapper(args: argparse.Namespace) -> ContactMapper:
     """Construct the mapper shared by the map and profile commands."""
     return ContactMapper(
-        default_region=args.region,
+        default_region=args.region if args.region is not None else "US",
         languages=_parse_languages(args.languages),
         normalize=not getattr(args, "no_normalize", False),
         strict=getattr(args, "strict", False),
@@ -785,9 +801,15 @@ def _load_schema(mapper: ContactMapper, path: str) -> MappingSchema:
     return MappingSchema.from_dict(data, mapper)
 
 
-def _write_schema(mapper: ContactMapper, path: str, headers: Iterable[str]) -> None:
+def _write_schema(
+    mapper: ContactMapper,
+    path: str,
+    headers: Iterable[str],
+    *,
+    default_region: str | None = None,
+) -> None:
     """Save the resolved header plan so a later run can reproduce it exactly."""
-    schema = mapper.compile_schema(list(headers))
+    schema = mapper.compile_schema(list(headers), default_region=default_region)
     with _atomic_output(path) as fh:
         json.dump(schema.to_dict(), fh, ensure_ascii=False, indent=2)
         fh.write("\n")
@@ -821,8 +843,18 @@ def _cmd_map(args: argparse.Namespace) -> int:  # pylint: disable=too-many-branc
     max_materialized_rows = _optional_limit(args.max_materialized_rows)
     max_json_bytes = _optional_limit(args.max_json_input_bytes)
 
+    schema: MappingSchema | None = None
     if args.schema_in:
-        _load_schema(mapper, args.schema_in)
+        schema = _load_schema(mapper, args.schema_in)
+    effective_region = (
+        args.region
+        if args.region is not None
+        else (
+            schema.default_region
+            if schema is not None and schema.default_region is not None
+            else "US"
+        )
+    )
 
     quarantine_path = (
         _default_quarantine_path(args) if args.on_error == "quarantine" else None
@@ -872,11 +904,13 @@ def _cmd_map(args: argparse.Namespace) -> int:  # pylint: disable=too-many-branc
                 encoding=args.encoding,
                 delimiter=args.delimiter,
                 read_stats=read_stats,
+                default_region=effective_region,
             ),
             mapper,
             extract_embedded_phones=args.embedded_phones,
             on_error=args.on_error,
             stats=stats,
+            default_region=effective_region,
             quarantine_out=quarantine_out,
             dedupe=args.dedupe,
             duplicates_out=duplicates_out,
@@ -901,7 +935,12 @@ def _cmd_map(args: argparse.Namespace) -> int:  # pylint: disable=too-many-branc
             )
 
     if args.schema_out:
-        _write_schema(mapper, args.schema_out, stats.headers_seen)
+        _write_schema(
+            mapper,
+            args.schema_out,
+            stats.headers_seen,
+            default_region=effective_region,
+        )
 
     if not args.keep_unmapped:
         _summarize_columns(
@@ -1036,7 +1075,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Input format (default: infer from the input file extension)",
     )
     p_map.add_argument(
-        "--region", default="US", help="Default phone region (ISO-3166 alpha-2)"
+        "--region", default=None, help="Default phone region (ISO-3166 alpha-2)"
     )
     p_map.add_argument(
         "--languages", help="Comma-separated i18n language codes (cached)"

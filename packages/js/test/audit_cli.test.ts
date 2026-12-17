@@ -253,3 +253,57 @@ test("L11: --schema-out records every row's headers without re-reading the input
   assert.match(plan, /"fname"/);
   assert.match(plan, /"surname"/);
 }));
+
+test("F-01: missing parent dir on --duplicates-output fails cleanly even with >16 KB output", withDir((dir) => {
+  const input = join(dir, "in.jsonl");
+  const pad = "x".repeat(512);
+  const rows: string[] = [];
+  for (let i = 0; i < 40; i += 1) {
+    rows.push(JSON.stringify({ Email: `u${i}@example.com`, Notes: pad }));
+  }
+  rows.push(JSON.stringify({ Email: "u0@example.com", Notes: pad }));
+  writeFileSync(input, `${rows.join("\n")}\n`, "utf8");
+
+  const output = join(dir, "ok_out.jsonl");
+  const missingDups = join(dir, "missing_dir", "dups.jsonl");
+  const result = runCli(["map", input, "-o", output, "--dedupe", "--duplicates-output", missingDups]);
+
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /ENOENT/);
+  assert.equal(existsSync(output), false);
+}));
+
+test("F-02: --schema-in inherits default_region saved by --region --schema-out", withDir((dir) => {
+  const input = join(dir, "in.csv");
+  writeFileSync(input, "Phone\n020 7946 0958\n", "utf8");
+  const schema = join(dir, "schema.json");
+  const out1 = join(dir, "out1.json");
+  const out2 = join(dir, "out2.json");
+
+  const r1 = runCli(["map", input, "--region", "GB", "--schema-out", schema, "-o", out1]);
+  assert.equal(r1.status, 0, r1.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(out1, "utf8")), [{ phone: "+442079460958" }]);
+
+  const r2 = runCli(["map", input, "--schema-in", schema, "-o", out2]);
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.deepEqual(JSON.parse(readFileSync(out2, "utf8")), [{ phone: "+442079460958" }]);
+}));
+
+test("F-08: multi-line CSV header and fields report exact 1-based physical line numbers for duplicates", withDir((dir) => {
+  const input = join(dir, "multiline.csv");
+  writeFileSync(
+    input,
+    'Name,Email,"Notes\nLine2"\nAda,ada@example.com,"first\nsecond"\nAda Two,ada@example.com,ok\n',
+    "utf8",
+  );
+  const output = join(dir, "out.json");
+  const dups = join(dir, "dups.jsonl");
+
+  const result = runCli(["map", input, "-o", output, "--dedupe", "--duplicates-output", dups]);
+  assert.equal(result.status, 0, result.stderr);
+  const records = readJsonl(dups);
+  assert.equal(records.length, 1);
+  assert.equal(records[0]?.first_row, 4);
+  assert.equal(records[0]?.row, 5);
+  assert.equal(records[0]?.error, "duplicate of row 4");
+}));

@@ -216,6 +216,8 @@ def parse(raw: str, default_region: str | None = None) -> PhoneNumber | None:
     m = _DIALOUT_RE.match(text)
     if m and len(text) > m.end() + 5:
         text = "+" + text[m.end() :]
+    elif default_region:
+        return None
 
     pn_obj = _parse_full(text, default_region)
     if pn_obj is None:

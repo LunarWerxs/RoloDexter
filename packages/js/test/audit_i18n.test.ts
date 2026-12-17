@@ -259,3 +259,44 @@ test("L24: --retranslate-fields rejects unknown field names as a usage error", (
   assert.match(result.stderr, /error: argument --retranslate-fields: unknown or untranslated field\(s\): 'emial', 'score'/);
   assert.equal(result.stdout, "");
 });
+
+function missingTranslatorOptions(dir: string): string {
+  const hooks = join(dir, "missing-hooks.mjs");
+  writeFileSync(hooks, [
+    "export async function resolve(specifier, context, next) {",
+    '  if (specifier === "@vitalets/google-translate-api") {',
+    '    const err = new Error("Cannot find package \'@vitalets/google-translate-api\'");',
+    '    err.code = "ERR_MODULE_NOT_FOUND";',
+    "    throw err;",
+    "  }",
+    "  return next(specifier, context);",
+    "}",
+    "",
+  ].join("\n"));
+  const register = join(dir, "missing-register.mjs");
+  writeFileSync(register, [
+    'import { register } from "node:module";',
+    `register(${JSON.stringify(pathToFileURL(hooks).href)});`,
+    "",
+  ].join("\n"));
+  return `--import "${pathToFileURL(register).href}"`;
+}
+
+test("F-03: missing @vitalets/google-translate-api fails immediately with an actionable install message", { skip: !hasModuleHooks && "needs node:module register()" }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "rolodexter-f03-"));
+  try {
+    const start = performance.now();
+    const result = spawnSync(process.execPath, [i18nCliPath(), "--languages", "es"], {
+      encoding: "utf8",
+      env: { ...process.env, NODE_OPTIONS: missingTranslatorOptions(dir), ROLODEXTER_CACHE_DIR: join(dir, "packs") },
+    });
+    const elapsedMs = performance.now() - start;
+    assert.notEqual(result.status, 0);
+    assert.ok(elapsedMs < 1000, `expected immediate failure (<1000ms), took ${elapsedMs.toFixed(1)}ms`);
+    const combinedOutput = `${result.stdout}\n${result.stderr}`;
+    assert.match(combinedOutput, /@vitalets\/google-translate-api/);
+    assert.match(combinedOutput, /npm install @vitalets\/google-translate-api/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

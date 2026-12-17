@@ -1,4 +1,4 @@
-# rolodexter.core.MappingSchema  api-hash b6126707
+# rolodexter.core.MappingSchema  api-hash da618aec
 class MappingSchema
   constructor(matches: Record<string, FieldMatch> | Map<string, FieldMatch>, mapper: ContactMapper, default_region?: string | null | undefined): MappingSchema
   apply(row: Record<string, unknown>, options?: MapPayloadOptions): MappingResult

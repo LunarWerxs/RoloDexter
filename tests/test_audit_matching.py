@@ -147,7 +147,11 @@ def test_m9_contact_prefix_is_stripped_not_guessed(
 # ── M11: long headers skip the rewrite and fuzzy layers ─────────────────────
 
 
-@pytest.mark.parametrize("header", [" " * 50_000, "a" + " " * 50_000 + "b"])
+@pytest.mark.parametrize(
+    "header",
+    [" " * 50_000, "a" + " " * 50_000 + "b"],
+    ids=["50k-spaces", "a-50k-spaces-b"],
+)
 def test_m11_huge_header_maps_quickly(header: str) -> None:
     start = time.perf_counter()
     match = ContactMapper().identify(header)

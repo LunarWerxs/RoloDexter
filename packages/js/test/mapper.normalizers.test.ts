@@ -520,13 +520,66 @@ test("Python-shaped mapper option names are accepted", () => {
 
   const schema = new ContactMapper().compile_schema(["Compny"], { confidence_threshold: 0.99 });
   assert.deepEqual(schema.column_map(), {});
-  assert.throws(
-    () => mapper.map_payload({ fname: " jane " }, { normalize: false } as never),
-    { name: "TypeError", message: "ContactMapper.map_payload() got an unexpected keyword argument 'normalize'" },
+  assert.deepEqual(
+    mapper.map_payload({ fname: " jane ", Email: " JANE@EXAMPLE.COM " }, { normalize: false }).normalized,
+    { first_name: " jane ", email: " JANE@EXAMPLE.COM " },
+  );
+  const unnormalizedMapper = new ContactMapper({ normalize: false });
+  assert.deepEqual(
+    unnormalizedMapper.map_payload({ fname: " jane ", Email: " JANE@EXAMPLE.COM " }, { normalize: true }).normalized,
+    { first_name: "Jane", email: "jane@example.com" },
+  );
+  assert.deepEqual(
+    mapper.profile([{ Email: "not-an-email" }], { normalize: false }).warning_counts,
+    {},
+  );
+  assert.equal(
+    Object.values(unnormalizedMapper.profile([{ Email: "not-an-email" }], { normalize: true }).warning_counts).reduce((a, b) => a + b, 0),
+    1,
   );
   assert.throws(
     () => new ContactMapper({ confidence_threshold: 2 }),
     { name: "ValueError", message: "confidence_threshold must be between 0.0 and 1.0" },
   );
+});
+
+test("F-05: NameNormalizer LRU cache and map_dataframe memoization preserve exact outputs", () => {
+  const sample = "  mcdonald, ronald jr.  ";
+  const expected = NameNormalizer.normalize(sample);
+  for (let i = 0; i < 4200; i += 1) {
+    assert.equal(NameNormalizer.normalize(`user_${i} smith`), `User_${i} Smith`);
+  }
+  assert.equal(NameNormalizer.normalize(sample), expected);
+
+  const cols: Record<string, unknown[]> = {
+    Email: [" ADA@EXAMPLE.COM ", " ADA@EXAMPLE.COM ", "bad-email", null],
+    Phone: ["020 7946 0958", "020 7946 0958", "bad-phone", null],
+    "First Name": ["  ada  ", "  ada  ", "grace", ""],
+  };
+  const df = {
+    columns: Object.keys(cols),
+    rename({ columns }: { columns: Record<string, string> }) {
+      const next: Record<string, unknown[]> = {};
+      for (const [oldName, values] of Object.entries(cols)) {
+        next[columns[oldName] ?? oldName] = [...values];
+      }
+      return {
+        columns: Object.keys(next),
+        get: (k: string) => next[k],
+        set: (k: string, v: unknown[]) => {
+          next[k] = v;
+        },
+        snapshot: () => next,
+      };
+    },
+  };
+  const out = new ContactMapper({ default_region: "GB" }).map_dataframe(df as never) as {
+    snapshot: () => Record<string, unknown[]>;
+  };
+  assert.deepEqual(out.snapshot(), {
+    email: ["ada@example.com", "ada@example.com", "bad-email", null],
+    phone: ["+442079460958", "+442079460958", "bad-phone", null],
+    first_name: ["Ada", "Ada", "Grace", ""],
+  });
 });
 
