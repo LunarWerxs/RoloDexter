@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-16
+
+**TL;DR**
+
+- **JS CLI file output no longer drops errors silently.** `createTextWriter` propagates `WriteStream` errors and avoids hanging `waitForDrain` on destroyed secondary streams.
+- **`--schema-in` keeps `default_region` in both Python and JS.** Saved schema files no longer lose their region setting on replay.
+- **Faster `NameNormalizer` and missing-i18n handling.** Precompiled whitespace `RegExp`, dataframe column memoization, per-call `normalize` support in JS `ContactMapper`, and zero retry stall when `rolodexter-i18n` is absent.
+- **Windows pytest compatibility.** Long 50k-char test IDs no longer fail `pytest` on Windows.
+
 ## [3.0.0] - 2026-11-11
 
 **TL;DR**
