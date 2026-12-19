@@ -59,7 +59,7 @@
   "scripts": {
     "sync:patterns": "node scripts/sync-patterns.mjs",
     "check:patterns": "node scripts/sync-patterns.mjs --check",
-    "build": "npm run sync:patterns && tsc -p tsconfig.json && node scripts/build-cjs.mjs && node scripts/copy-assets.mjs",
+    "build": "bun scripts/sync-patterns.mjs && tsc -p tsconfig.json && bun scripts/build-cjs.mjs && bun scripts/copy-assets.mjs",
     "typecheck": "bun check --no-script -p tsconfig.json",
     "test": "npm run build && node scripts/run-tests.mjs",
     "coverage": "npm run build && node scripts/run-tests.mjs --coverage",
@@ -87,7 +87,6 @@
   "devDependencies": {
     "@types/node": "^26.6.5",
     "@vitalets/google-translate-api": "^9.2.1",
-    "esbuild": "^0.28.2",
     "typescript": "^6.0.3",
     "unidecode": "^1.1.0"
   }
