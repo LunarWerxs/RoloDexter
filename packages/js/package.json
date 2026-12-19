@@ -61,11 +61,11 @@
     "check:patterns": "node scripts/sync-patterns.mjs --check",
     "build": "bun scripts/sync-patterns.mjs && tsc -p tsconfig.json && bun scripts/build-cjs.mjs && bun scripts/copy-assets.mjs",
     "typecheck": "bun check --no-script -p tsconfig.json",
-    "test": "npm run build && node scripts/run-tests.mjs",
-    "coverage": "npm run build && node scripts/run-tests.mjs --coverage",
+    "test": "bun run build && node scripts/run-tests.mjs",
+    "coverage": "bun run build && node scripts/run-tests.mjs --coverage",
     "check:parity": "python ../../scripts/check_release_versions.py && python ../../scripts/parity_probe.py && python ../../scripts/cli_parity_probe.py && python ../../scripts/api_snapshot.py",
     "check:sweep": "python ../../scripts/parity_sweep.py --no-languages",
-    "prepack": "npm run build"
+    "prepack": "bun run build"
   },
   "dependencies": {
     "csv-stringify": "^6.9.0",
