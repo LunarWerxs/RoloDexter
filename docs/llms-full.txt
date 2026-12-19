@@ -111,6 +111,7 @@ library with a maintained alias table and confidence scores, no per-workflow UI.
 ## Links
 
 - Home: https://rolodexter.lunarwerx.com/
+- Markdown twin: https://rolodexter.lunarwerx.com/index.md
 - Source code: https://github.com/LunarWerxs/RoloDexter
 - PyPI: https://pypi.org/project/rolodexter/
 - npm: https://www.npmjs.com/package/rolodexter
@@ -118,4 +119,4 @@ library with a maintained alias table and confidence scores, no per-workflow UI.
 - Pricing: https://rolodexter.lunarwerx.com/pricing.md
 - Studio: https://lunarwerx.com/
 
-Last updated: 2026-11-11
+Last updated: 2026-12-19

@@ -9,6 +9,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="RoloDexter">
 <link rel="canonical" href="https://rolodexter.lunarwerx.com/">
+<link rel="alternate" type="text/markdown" href="https://rolodexter.lunarwerx.com/index.md">
 <meta property="og:url" content="https://rolodexter.lunarwerx.com/">
 <meta property="og:title" content="RoloDexter: The universal contact field mapper">
 <meta property="og:description" content="Every CRM names the same field differently. RoloDexter maps them all to one canonical schema, with confidence scores and value normalization. Python and TypeScript, MIT-licensed.">
@@ -277,6 +278,18 @@
   .note svg { flex: none; color: var(--glass); margin-top: 2px; }
   .note p { color: var(--muted); font-size: 0.94rem; }
   .note b { color: var(--ink); }
+  .studio-quote {
+    margin: 28px 0 0;
+    padding: 18px 22px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--plum);
+    border-radius: 12px;
+  }
+  .studio-quote p { color: var(--ink); font-size: 0.96rem; }
+  .studio-quote footer { margin-top: 8px; color: var(--faint); font-family: var(--font-mono); font-size: 0.78rem; }
+  .studio-quote cite { font-style: normal; }
+  .compare-wrap { margin-top: 28px; }
 
   /* ---------- Canonical field cloud ---------- */
   .fields { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -430,9 +443,17 @@ a.lw-parent:hover .lw-tip,a.lw-parent:focus-visible .lw-tip{opacity:1;visibility
   "@graph": [
     {
       "@type": "SoftwareApplication",
-      "sameAs": ["https://github.com/LunarWerxs/RoloDexter", "https://pypi.org/project/rolodexter/"],
+      "sameAs": [
+        "https://github.com/LunarWerxs/RoloDexter",
+        "https://pypi.org/project/rolodexter/",
+        "https://www.npmjs.com/package/rolodexter",
+        "https://github.com/LunarWerxs",
+        "https://lunarwerx.com/"
+      ],
       "@id": "https://rolodexter.lunarwerx.com/#app",
       "name": "RoloDexter",
+      "datePublished": "2026-08-17",
+      "dateModified": "2026-12-19",
       "description": "Route messy, inconsistent contact data from any CRM, form, or CSV export to one clean canonical schema. 600+ aliases, 62 canonical fields, confidence scores, and E.164 phone normalization. Python and TypeScript.",
       "applicationCategory": "DeveloperApplication",
       "operatingSystem": "OS Independent",
@@ -473,7 +494,8 @@ a.lw-parent:hover .lw-tip,a.lw-parent:focus-visible .lw-tip{opacity:1;visibility
       "url": "https://lunarwerx.com/",
       "logo": "https://lunarwerx.com/logowhite.webp",
       "sameAs": [
-        "https://github.com/LunarWerxs"
+        "https://github.com/LunarWerxs",
+        "https://lunarwerx.com/"
       ]
     },
     {
@@ -481,6 +503,7 @@ a.lw-parent:hover .lw-tip,a.lw-parent:focus-visible .lw-tip{opacity:1;visibility
       "@id": "https://rolodexter.lunarwerx.com/#site",
       "name": "RoloDexter",
       "url": "https://rolodexter.lunarwerx.com/",
+      "dateModified": "2026-12-19",
       "publisher": {
         "@id": "https://lunarwerx.com/#org"
       }
@@ -730,6 +753,10 @@ result <span class="tok-punc">=</span> mapper<span class="tok-punc">.</span><spa
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M12 8v5m0 3h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.6"/></svg>
         <p><b>Nothing is silent.</b> Non-fatal issues come back as warnings; strict mode turns a low-confidence guess into a loud failure.</p>
       </div>
+      <blockquote class="studio-quote">
+        <p>"Every CRM import starts with the same glue code for firstname and FNAME. RoloDexter keeps one shared alias table across Python and TypeScript and scores every guess."</p>
+        <footer><cite>LunarWerx engineering note</cite></footer>
+      </blockquote>
     </div>
   </section>
 
@@ -873,6 +900,20 @@ mapper<span class="tok-punc">.</span><span class="tok-fn">identify</span><span c
           <p>Hand-mapped fields inside one workflow step. No reusable alias table, no confidence scores, nothing callable from code.</p>
         </div>
       </div>
+
+      <div class="mess-wrap compare-wrap">
+        <table class="mess">
+          <thead>
+            <tr><th scope="col">Tool</th><th scope="col">Format</th><th scope="col">Shared alias table</th><th scope="col">Confidence scores</th><th scope="col">Value normalization</th></tr>
+          </thead>
+          <tbody>
+            <tr class="canon"><th scope="row">RoloDexter</th><td>Python &amp; TS library + CLI</td><td>600+ aliases, 62 fields</td><td>Per-match score</td><td>E.164, names, emails</td></tr>
+            <tr><th scope="row">Hand-written dict</th><td>Custom per integration</td><td>No</td><td>No</td><td>Manual</td></tr>
+            <tr><th scope="row">OpenRefine</th><td>Desktop GUI</td><td>No</td><td>No</td><td>Manual expressions</td></tr>
+            <tr><th scope="row">Zapier / Make</th><td>Per-workflow UI step</td><td>No</td><td>No</td><td>Limited transforms</td></tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   </section>
 
@@ -959,6 +1000,7 @@ mapper<span class="tok-punc">.</span><span class="tok-fn">identify</span><span c
         <li><a href="/#compare">Compare</a></li>
         <li><a href="/#faq">FAQ</a></li>
         <li><a href="/contact.html">Contact</a></li>
+        <li><a href="/index.md">Markdown</a></li>
       </ul>
     </div>
     <div class="footer-fleet">
@@ -970,7 +1012,7 @@ mapper<span class="tok-punc">.</span><span class="tok-fn">identify</span><span c
         <li><a href="https://quickdictate.lunarwerx.com">QuickDictate</a></li>
       </ul>
     </div>
-    <p class="footer-meta">Free, open-source software. Not affiliated with any CRM or email platform named above. Last updated: 2026-12-16 · v3.0.1.</p>
+    <p class="footer-meta">Free, open-source software. Not affiliated with any CRM or email platform named above. Last updated: <time datetime="2026-12-19">2026-12-19</time> · v3.0.1.</p>
   </div>
 </footer>
 

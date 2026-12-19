@@ -19,7 +19,9 @@ Every CRM, email platform, and CSV export names the same fields differently (Hub
 
 ## Links
 - Home: https://rolodexter.lunarwerx.com/
+- Markdown twin: https://rolodexter.lunarwerx.com/index.md
 - Source code: https://github.com/LunarWerxs/RoloDexter
 - PyPI: https://pypi.org/project/rolodexter/
 - npm: https://www.npmjs.com/package/rolodexter
 - License: https://github.com/LunarWerxs/RoloDexter/blob/main/LICENSE
+- LunarWerx: https://lunarwerx.com/
