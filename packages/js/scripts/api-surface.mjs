@@ -3,8 +3,8 @@
 // WHY: the npm package's exports can drift (a removed method, a re-shaped
 // option interface, a renamed CanonicalField member) without any test
 // noticing, because the tests exercise behavior, not shape. This walks the
-// three package entry points with the TypeScript checker, straight from
-// src/ (no build needed), and prints one JSON document on stdout:
+// three package entry points with the TypeScript 7.1 sync API checker, straight
+// from src/ (no build needed), and prints one JSON document on stdout:
 //
 //   { "modules": { "<module>": { "<export>": { "text", "refs", "members" } } },
 //     "types":   { "<local declaration>": { "text", "refs", "members" } } }
@@ -18,10 +18,29 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import ts from "typescript";
+import {
+  isClassDeclaration,
+  isEnumDeclaration,
+  isFunctionLike,
+  isIdentifier,
+  isInterfaceDeclaration,
+  isPropertyAssignment,
+  isPropertyDeclaration,
+  isTypeAliasDeclaration,
+  isVariableDeclaration,
+  isVariableStatement,
+} from "typescript/ast/is";
+import { getCombinedModifierFlags } from "typescript/ast/utils";
+import {
+  API,
+  ModifierFlags,
+  SignatureKind,
+  SymbolFlags,
+  TypeFormatFlags,
+} from "typescript/sync";
 
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const SRC_DIR = path.join(PACKAGE_ROOT, "src").replace(/\\/g, "/");
+const SRC_DIR_LOWER = `${path.join(PACKAGE_ROOT, "src").replace(/\\/g, "/").toLowerCase()}/`;
 
 // package.json "exports" subpath -> the Python module it mirrors, so the two
 // halves of the snapshot line up name for name.
@@ -31,27 +50,16 @@ const ENTRIES = {
   "rolodexter.i18n": "i18n.ts",
 };
 
-const FLAGS = ts.TypeFormatFlags.NoTruncation;
+const FLAGS = TypeFormatFlags.NoTruncation;
 // The package version is a string literal type; every release would read as
 // an API change. Its shape (a string) is the API, its value is not.
 const VERSION_EXPORTS = new Set(["__version__", "version"]);
 const MAX_INITIALIZER_CHARS = 160;
-const printer = ts.createPrinter({ removeComments: true });
 
-function loadProgram() {
-  const configPath = path.join(PACKAGE_ROOT, "tsconfig.json");
-  const config = ts.readConfigFile(configPath, ts.sys.readFile);
-  if (config.error) throw new Error(ts.flattenDiagnosticMessageText(config.error.messageText, "\n"));
-  const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, PACKAGE_ROOT);
-  const roots = Object.values(ENTRIES).map((file) => path.join(PACKAGE_ROOT, "src", file));
-  return ts.createProgram(roots, { ...parsed.options, noEmit: true });
-}
+const api = new API();
 
-const program = loadProgram();
-const checker = program.getTypeChecker();
-
-function isLocalFile(sourceFile) {
-  return sourceFile.fileName.replace(/\\/g, "/").startsWith(`${SRC_DIR}/`);
+function isLocalPath(fileName) {
+  return fileName.replace(/\\/g, "/").toLowerCase().startsWith(SRC_DIR_LOWER);
 }
 
 // A type printed without an enclosing scope can come out as
@@ -60,179 +68,212 @@ function clean(text) {
   return text.replace(/import\("[^"]*"\)\./g, "").replace(/\s+/g, " ").trim();
 }
 
-function print(node) {
-  return clean(printer.printNode(ts.EmitHint.Unspecified, node, node.getSourceFile()));
-}
-
-function typeText(type) {
-  return clean(checker.typeToString(type, undefined, FLAGS));
-}
-
-function signatureText(signature, kind = ts.SignatureKind.Call) {
-  return clean(checker.signatureToString(signature, undefined, FLAGS, kind));
-}
-
-function isHiddenMember(symbol) {
-  const name = symbol.getName();
-  if (name.startsWith("_") || name.startsWith("#") || name === "prototype") return true;
-  // Tuple indices (__all__[3]) shift whenever a name is added; the tuple's
-  // own type text already lists every element in order.
-  if (/^\d+$/.test(name)) return true;
-  return (symbol.declarations ?? []).some((decl) => {
-    const flags = ts.getCombinedModifierFlags(decl);
-    if (flags & (ts.ModifierFlags.Private | ts.ModifierFlags.Protected)) return true;
-    // stripInternal drops these from the published .d.ts, so they are not API.
-    return ts.getJSDocTags(decl).some((tag) => tag.tagName.text === "internal");
-  });
-}
-
-// A member belongs to this package's API when it is declared here, or is
-// synthesized from a local mapped type (Record<CanonicalFieldName, ...>).
-// Members inherited from the standard library (Error.stack, Array.map) are not.
-function isOwnMember(symbol) {
-  const decls = symbol.declarations ?? [];
-  return decls.length === 0 || decls.some((decl) => isLocalFile(decl.getSourceFile()));
-}
-
-function memberLine(symbol, prefix = "") {
-  const name = symbol.getName();
-  const type = checker.getTypeOfSymbol(symbol);
-  if (symbol.flags & ts.SymbolFlags.Method) {
-    return type
-      .getCallSignatures()
-      .map((signature) => `${prefix}${name}${signatureText(signature)}`)
-      .join("\n");
-  }
-  const optional = symbol.flags & ts.SymbolFlags.Optional ? "?" : "";
-  // Members seen through a mapped type (Readonly<...>) keep their source
-  // declarations but no valueDeclaration.
-  const decl = symbol.valueDeclaration ?? symbol.declarations?.[0];
-  const readonly =
-    (decl && ts.getCombinedModifierFlags(decl) & ts.ModifierFlags.Readonly) ||
-    (symbol.flags & ts.SymbolFlags.GetAccessor && !(symbol.flags & ts.SymbolFlags.SetAccessor))
-      ? "readonly "
-      : "";
-  let line = `${prefix}${readonly}${name}${optional}: ${typeText(type)}`;
-  // A declared type often cannot tell two values apart (every CanonicalField
-  // member is a CanonicalFieldMember); a short initializer can.
-  const initializer = decl && (ts.isPropertyAssignment(decl) || ts.isPropertyDeclaration(decl)) ? decl.initializer : undefined;
-  if (initializer && !ts.isFunctionLike(initializer)) {
-    const shown = print(initializer);
-    if (shown.length <= MAX_INITIALIZER_CHARS) line += ` = ${shown}`;
-  }
-  return line;
-}
-
-function collectMembers(symbols, prefix = "") {
-  const members = {};
-  for (const symbol of symbols) {
-    if (isHiddenMember(symbol) || !isOwnMember(symbol)) continue;
-    members[symbol.getName()] = memberLine(symbol, prefix);
-  }
-  return members;
-}
-
-function initializerRefs(decl) {
-  const refs = new Set();
-  const initializer = decl && ts.isVariableDeclaration(decl) ? decl.initializer : undefined;
-  if (!initializer) return [];
-  const visit = (node) => {
-    if (ts.isIdentifier(node)) refs.add(node.text);
-    ts.forEachChild(node, visit);
-  };
-  visit(initializer);
-  return [...refs].sort();
-}
-
-function heritage(decl) {
-  const clauses = decl.heritageClauses ?? [];
-  return clauses.length ? ` ${clauses.map(print).join(" ")}` : "";
-}
-
 function sortedObject(entries) {
   return Object.fromEntries(Object.entries(entries).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
-function render(symbol, exportName) {
-  const decl = symbol.valueDeclaration ?? symbol.declarations?.[0];
-  const lines = [];
-  let members = {};
-  let refs = [];
-  if (symbol.flags & ts.SymbolFlags.Class) {
-    lines.push(`class ${exportName}${heritage(decl)}`);
-    const staticType = checker.getTypeOfSymbol(symbol);
-    for (const signature of staticType.getConstructSignatures()) {
-      lines.push(`  constructor${signatureText(signature)}`);
+function main() {
+  const configPath = path.join(PACKAGE_ROOT, "tsconfig.json");
+  const parsed = api.parseConfigFile(configPath);
+  if (parsed.errors?.length) {
+    throw new Error(parsed.errors.map((e) => e.messageText).join("\n"));
+  }
+  const roots = Object.values(ENTRIES).map((file) => path.join(PACKAGE_ROOT, "src", file));
+  const program = api.createProgram(roots, { ...parsed.options, noEmit: true });
+  const checker = program.getProject().checker;
+
+  function print(node) {
+    return clean(api.printer.printNode(node, { removeComments: true }));
+  }
+
+  function typeText(type) {
+    return clean(checker.typeToString(type, undefined, FLAGS));
+  }
+
+  function signatureText(signature) {
+    return clean(checker.signatureToString(signature, undefined, FLAGS));
+  }
+
+  function resolveDecl(handle) {
+    return handle ? handle.resolve() : undefined;
+  }
+
+  function isHiddenMember(symbol) {
+    const name = symbol.name;
+    if (name.startsWith("_") || name.startsWith("#") || name === "prototype") return true;
+    // Tuple indices (__all__[3]) shift whenever a name is added; the tuple's
+    // own type text already lists every element in order.
+    if (/^\d+$/.test(name)) return true;
+    if (checker.getJsDocTagsOfSymbol(symbol).some((tag) => tag.name === "internal")) {
+      return true;
     }
-    const statics = collectMembers(checker.getPropertiesOfType(staticType), "static ");
-    const instance = collectMembers(checker.getPropertiesOfType(checker.getDeclaredTypeOfSymbol(symbol)));
-    members = { ...Object.fromEntries(Object.entries(statics).map(([k, v]) => [`static ${k}`, v])), ...instance };
-  } else if (symbol.flags & (ts.SymbolFlags.Interface | ts.SymbolFlags.TypeAlias)) {
-    // Type declarations have no bodies, so the printed source is the API.
-    for (const declaration of symbol.declarations ?? []) lines.push(print(declaration));
-    if (symbol.flags & ts.SymbolFlags.Interface) {
-      members = collectMembers(checker.getPropertiesOfType(checker.getDeclaredTypeOfSymbol(symbol)));
-    }
-  } else if (symbol.flags & ts.SymbolFlags.Function) {
-    for (const signature of checker.getTypeOfSymbol(symbol).getCallSignatures()) {
-      lines.push(`function ${exportName}${signatureText(signature)}`);
-    }
-  } else {
+    return symbol.declarations.some((handle) => {
+      const decl = resolveDecl(handle);
+      if (!decl) return false;
+      const flags = getCombinedModifierFlags(decl);
+      return Boolean(flags & (ModifierFlags.Private | ModifierFlags.Protected));
+    });
+  }
+
+  // A member belongs to this package's API when it is declared here, or is
+  // synthesized from a local mapped type (Record<CanonicalFieldName, ...>).
+  // Members inherited from the standard library (Error.stack, Array.map) are not.
+  function isOwnMember(symbol) {
+    const decls = symbol.declarations;
+    return decls.length === 0 || decls.some((handle) => isLocalPath(handle.path));
+  }
+
+  function memberLine(symbol, prefix = "") {
+    const name = symbol.name;
     const type = checker.getTypeOfSymbol(symbol);
-    const kind = symbol.flags & ts.SymbolFlags.Enum ? "enum" : "const";
-    if (VERSION_EXPORTS.has(exportName)) {
-      lines.push(`${kind} ${exportName}: ${typeText(checker.getBaseTypeOfLiteralType(type))}`);
-    } else {
-      lines.push(`${kind} ${exportName}: ${typeText(type)}`);
-      members = collectMembers(checker.getPropertiesOfType(type));
-      refs = initializerRefs(decl);
+    if (symbol.flags & SymbolFlags.Method) {
+      return checker
+        .getSignaturesOfType(type, SignatureKind.Call)
+        .map((signature) => `${prefix}${name}${signatureText(signature)}`)
+        .join("\n");
     }
+    const optional = symbol.flags & SymbolFlags.Optional ? "?" : "";
+    // Members seen through a mapped type (Readonly<...>) keep their source
+    // declarations but no valueDeclaration.
+    const decl = resolveDecl(symbol.valueDeclaration ?? symbol.declarations[0]);
+    const readonly =
+      (decl && getCombinedModifierFlags(decl) & ModifierFlags.Readonly) ||
+      (symbol.flags & SymbolFlags.GetAccessor && !(symbol.flags & SymbolFlags.SetAccessor))
+        ? "readonly "
+        : "";
+    let line = `${prefix}${readonly}${name}${optional}: ${typeText(type)}`;
+    // A declared type often cannot tell two values apart (every CanonicalField
+    // member is a CanonicalFieldMember); a short initializer can.
+    const initializer =
+      decl && (isPropertyAssignment(decl) || isPropertyDeclaration(decl)) ? decl.initializer : undefined;
+    if (initializer && !isFunctionLike(initializer)) {
+      const shown = print(initializer);
+      if (shown.length <= MAX_INITIALIZER_CHARS) line += ` = ${shown}`;
+    }
+    return line;
   }
-  members = sortedObject(members);
-  for (const line of Object.values(members)) lines.push(...line.split("\n").map((text) => `  ${text}`));
-  return { text: lines.join("\n"), refs, members };
-}
 
-function resolve(symbol) {
-  return symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
-}
-
-const modules = {};
-for (const [moduleName, file] of Object.entries(ENTRIES)) {
-  const sourceFile = program.getSourceFile(path.join(PACKAGE_ROOT, "src", file));
-  if (!sourceFile) throw new Error(`entry point not found: src/${file}`);
-  const exports = {};
-  for (const exported of checker.getExportsOfModule(checker.getSymbolAtLocation(sourceFile))) {
-    exports[exported.getName()] = render(resolve(exported), exported.getName());
+  function collectMembers(symbols, prefix = "") {
+    const members = {};
+    for (const symbol of symbols) {
+      if (isHiddenMember(symbol) || !isOwnMember(symbol)) continue;
+      members[symbol.name] = memberLine(symbol, prefix);
+    }
+    return members;
   }
-  modules[moduleName] = sortedObject(exports);
-}
 
-// Every top-level declaration in src/, exported or not: the driver follows an
-// export's text into these to hash the types it depends on.
-const types = {};
-for (const sourceFile of program.getSourceFiles()) {
-  if (!isLocalFile(sourceFile)) continue;
-  for (const statement of sourceFile.statements) {
-    const names = ts.isVariableStatement(statement)
-      ? statement.declarationList.declarations.map((decl) => decl.name)
-      : [statement.name];
-    for (const nameNode of names) {
-      if (!nameNode || !ts.isIdentifier(nameNode)) continue;
-      if (
-        !ts.isVariableStatement(statement) &&
-        !ts.isClassDeclaration(statement) &&
-        !ts.isInterfaceDeclaration(statement) &&
-        !ts.isTypeAliasDeclaration(statement) &&
-        !ts.isEnumDeclaration(statement)
-      ) {
-        continue;
+  function initializerRefs(decl) {
+    const refs = new Set();
+    const initializer = decl && isVariableDeclaration(decl) ? decl.initializer : undefined;
+    if (!initializer) return [];
+    const visit = (node) => {
+      if (isIdentifier(node)) refs.add(node.text);
+      node.forEachChild(visit);
+    };
+    visit(initializer);
+    return [...refs].sort();
+  }
+
+  function heritage(decl) {
+    const clauses = decl?.heritageClauses ?? [];
+    return clauses.length ? ` ${clauses.map(print).join(" ")}` : "";
+  }
+
+  function render(symbol, exportName) {
+    const decl = resolveDecl(symbol.valueDeclaration ?? symbol.declarations[0]);
+    const lines = [];
+    let members = {};
+    let refs = [];
+    if (symbol.flags & SymbolFlags.Class) {
+      lines.push(`class ${exportName}${heritage(decl)}`);
+      const staticType = checker.getTypeOfSymbol(symbol);
+      for (const signature of checker.getSignaturesOfType(staticType, SignatureKind.Construct)) {
+        lines.push(`  constructor${signatureText(signature).replace(/^new\s+/, "")}`);
       }
-      const symbol = checker.getSymbolAtLocation(nameNode);
-      if (!symbol || types[nameNode.text]) continue;
-      types[nameNode.text] = render(symbol, nameNode.text);
+      const statics = collectMembers(checker.getPropertiesOfType(staticType), "static ");
+      const instance = collectMembers(checker.getPropertiesOfType(checker.getDeclaredTypeOfSymbol(symbol)));
+      members = { ...Object.fromEntries(Object.entries(statics).map(([k, v]) => [`static ${k}`, v])), ...instance };
+    } else if (symbol.flags & (SymbolFlags.Interface | SymbolFlags.TypeAlias)) {
+      // Type declarations have no bodies, so the printed source is the API.
+      for (const handle of symbol.declarations) {
+        const declaration = resolveDecl(handle);
+        if (declaration) lines.push(print(declaration));
+      }
+      if (symbol.flags & SymbolFlags.Interface) {
+        members = collectMembers(checker.getPropertiesOfType(checker.getDeclaredTypeOfSymbol(symbol)));
+      }
+    } else if (symbol.flags & SymbolFlags.Function) {
+      for (const signature of checker.getSignaturesOfType(checker.getTypeOfSymbol(symbol), SignatureKind.Call)) {
+        lines.push(`function ${exportName}${signatureText(signature)}`);
+      }
+    } else {
+      const type = checker.getTypeOfSymbol(symbol);
+      const kind = symbol.flags & SymbolFlags.Enum ? "enum" : "const";
+      if (VERSION_EXPORTS.has(exportName)) {
+        lines.push(`${kind} ${exportName}: ${typeText(checker.getBaseTypeOfLiteralType(type))}`);
+      } else {
+        lines.push(`${kind} ${exportName}: ${typeText(type)}`);
+        members = collectMembers(checker.getPropertiesOfType(type));
+        refs = initializerRefs(decl);
+      }
+    }
+    members = sortedObject(members);
+    for (const line of Object.values(members)) lines.push(...line.split("\n").map((text) => `  ${text}`));
+    return { text: lines.join("\n"), refs, members };
+  }
+
+  function resolve(symbol) {
+    return symbol.flags & SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+  }
+
+  const modules = {};
+  for (const [moduleName, file] of Object.entries(ENTRIES)) {
+    const filePath = path.join(PACKAGE_ROOT, "src", file);
+    const sourceFile = program.getSourceFile(filePath);
+    if (!sourceFile) throw new Error(`entry point not found: src/${file}`);
+    const moduleSymbol = checker.getSymbolOfSourceFile(filePath);
+    if (!moduleSymbol) throw new Error(`module symbol not found: src/${file}`);
+    const exports = {};
+    for (const exported of checker.getExportsOfModule(moduleSymbol)) {
+      exports[exported.name] = render(resolve(exported), exported.name);
+    }
+    modules[moduleName] = sortedObject(exports);
+  }
+
+  // Every top-level declaration in src/, exported or not: the driver follows an
+  // export's text into these to hash the types it depends on.
+  const types = {};
+  for (const fileName of program.getSourceFileNames()) {
+    if (!isLocalPath(fileName)) continue;
+    const sourceFile = program.getSourceFile(fileName);
+    if (!sourceFile) continue;
+    for (const statement of sourceFile.statements) {
+      const names = isVariableStatement(statement)
+        ? statement.declarationList.declarations.map((decl) => decl.name)
+        : [statement.name];
+      for (const nameNode of names) {
+        if (!nameNode || !isIdentifier(nameNode)) continue;
+        if (
+          !isVariableStatement(statement) &&
+          !isClassDeclaration(statement) &&
+          !isInterfaceDeclaration(statement) &&
+          !isTypeAliasDeclaration(statement) &&
+          !isEnumDeclaration(statement)
+        ) {
+          continue;
+        }
+        const symbol = checker.getSymbolAtLocation(nameNode);
+        if (!symbol || types[nameNode.text]) continue;
+        types[nameNode.text] = render(symbol, nameNode.text);
+      }
     }
   }
+
+  process.stdout.write(`${JSON.stringify({ modules, types: sortedObject(types) })}\n`);
 }
 
-process.stdout.write(`${JSON.stringify({ modules, types: sortedObject(types) })}\n`);
+try {
+  main();
+} finally {
+  api.close();
+}
