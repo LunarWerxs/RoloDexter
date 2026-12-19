@@ -87,7 +87,7 @@
   "devDependencies": {
     "@types/node": "^26.6.5",
     "@vitalets/google-translate-api": "^9.2.1",
-    "typescript": "^7.1.2",
+    "typescript": "^6.0.3",
     "unidecode": "^1.1.0"
   }
 }
