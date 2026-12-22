@@ -21,347 +21,282 @@
 <meta name="twitter:title" content="RoloDexter: The universal contact field mapper">
 <meta name="twitter:description" content="Every CRM names the same field differently. RoloDexter maps them all to one canonical schema. Python and TypeScript, MIT-licensed.">
 <meta name="twitter:image" content="https://rolodexter.lunarwerx.com/assets/og-image.png">
+<link rel="preload" href="assets/fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="theme-color" content="#F4F0FA" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#150E1D" media="(prefers-color-scheme: dark)">
 <style>
+  @font-face { font-family: "Schibsted Grotesk"; src: url("assets/fonts/schibsted-grotesk.woff2") format("woff2"); font-weight: 400 900; font-display: swap; }
 
-  /* ---------- Reset & base ---------- */
   *, *::before, *::after { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
-  @media (prefers-reduced-motion: reduce) {
-    html { scroll-behavior: auto; }
-    *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
-  }
+  html { scroll-behavior: smooth; scroll-padding-top: 88px; -webkit-text-size-adjust: 100%; }
   body { margin: 0; }
   img { max-width: 100%; display: block; }
   a { color: inherit; }
+  button, input, textarea { font: inherit; color: inherit; }
 
-  :root{
-    /* ---- color tokens ---- */
-    --bg:        #150E1D;
-    --surface:   #1E1428;
-    --surface-2: #261B33;
-    --border:    #382A47;
-    --ink:       #F5F0FA;
-    --muted:     #A99BB8;
-    --faint:     #7A6C8A;
-    --plum:      #B681D0;
-    --plum-dim:  #8E5BA6;
-    --glass:     #7EC8E8;
-    --amber:     #E0AC4C;
-    --green:     #6ED2A0;
-
-    /* ---- type tokens ---- */
-    --font-display: -apple-system, "Segoe UI Semibold", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
-    --font-body: -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
-    --font-mono: ui-monospace, "Cascadia Code", "Cascadia Mono", "SF Mono", Consolas, "Liberation Mono", Menlo, monospace;
-
-    --container: 1120px;
+  :root {
+    color-scheme: light dark;
+    --bg: #F4F0FA;
+    --desk: #E6DDF2;
+    --paper: #FFFFFF;
+    --ink: #2B1638;
+    --muted: #665374;
+    --line: #D6CAE4;
+    --plum: #5B2F68;
+    --plum-lift: #74407F;
+    --on-plum: #FFFFFF;
+    --deep: #2F1839;
+    --body: "Schibsted Grotesk", -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, "Liberation Mono", Menlo, monospace;
+    --ease: cubic-bezier(.3, .7, .2, 1);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #150E1D;
+      --desk: #20152C;
+      --paper: #2C1F3B;
+      --ink: #F5F0FA;
+      --muted: #B7A9C6;
+      --line: #46365A;
+      --plum: #C898DF;
+      --plum-lift: #D8B2EA;
+      --on-plum: #1E1027;
+      --deep: #241631;
+    }
   }
 
   html, body { background: var(--bg); color: var(--ink); }
+  body { font: 400 17px/1.55 var(--body); -webkit-font-smoothing: antialiased; }
+  h1, h2, h3, p, ul, ol, dl, dd, figure, blockquote, pre { margin: 0; padding: 0; }
+  ul, ol { list-style: none; }
+  h1, h2 { font-weight: 700; letter-spacing: -.025em; text-wrap: balance; }
+  h2 { font-size: clamp(1.75rem, 3.4vw, 2.6rem); line-height: 1.12; }
+  h3 { font-size: 1.15rem; font-weight: 700; line-height: 1.3; }
+  code { font-family: var(--mono); font-size: .9em; }
+  .container { width: 100%; max-width: 1240px; margin-inline: auto; padding-inline: 24px; }
+  ::selection { background: var(--plum); color: var(--on-plum); }
+  :focus-visible { outline: 3px solid var(--plum); outline-offset: 3px; border-radius: 6px; }
 
-  body{
-    font-family: var(--font-body);
-    font-size: 16px;
-    line-height: 1.6;
-    -webkit-font-smoothing: antialiased;
-    overflow-x: hidden;
-    background-image:
-      radial-gradient(ellipse 900px 500px at 12% -10%, rgba(182,129,208,0.16), transparent 60%),
-      radial-gradient(ellipse 700px 500px at 100% 8%, rgba(126,200,232,0.10), transparent 55%),
-      linear-gradient(var(--bg), var(--bg));
-    background-attachment: fixed;
-  }
-
-  h1, h2, h3, h4 { font-family: var(--font-display); font-weight: 800; margin: 0; text-wrap: balance; letter-spacing: -0.01em; }
-  p { margin: 0; }
-
-  .container { width: 100%; max-width: var(--container); margin-inline: auto; padding-inline: 24px; }
-  section { position: relative; }
-  ::selection { background: var(--plum-dim); color: #fff; }
-  :focus-visible { outline: 2px solid var(--plum); outline-offset: 3px; border-radius: 4px; }
-
-  /* ---------- Eyebrow ---------- */
-  .eyebrow {
-    font-family: var(--font-mono);
-    font-size: 0.8rem;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--plum);
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    margin-bottom: 18px;
-  }
-  .eyebrow::before {
-    content: "";
-    width: 8px; height: 8px;
-    background: var(--plum);
-    border-radius: 1px;
-    box-shadow: 0 0 8px rgba(182,129,208,0.8);
-    flex: none;
-  }
-
-  code.cls {
-    font-family: var(--font-mono);
-    font-size: 0.88em;
-    background: rgba(255,255,255,0.05);
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    padding: 2px 7px;
-    white-space: nowrap;
-  }
-
-  /* ---------- Header / nav ---------- */
-  .site-header {
-    position: sticky;
-    top: 0;
-    z-index: 50;
-    background: rgba(21,14,29,0.84);
-    backdrop-filter: saturate(140%) blur(10px);
-    border-bottom: 1px solid rgba(255,255,255,0.06);
-  }
-  .nav { display: flex; align-items: center; justify-content: space-between; padding-block: 14px; gap: 20px; }
-  .brand {
-    display: flex; align-items: center; gap: 10px;
-    font-family: var(--font-display); font-weight: 800;
-    font-size: 1.05rem; letter-spacing: -0.01em; text-decoration: none;
-  }
-  .brand img { height: 30px; width: auto; }
-  .brand-name { font-family: var(--font-mono); font-weight: 600; letter-spacing: -0.02em; }
-  .brand-name .dim { color: var(--muted); font-weight: 500; }
-
-  .nav-links { display: flex; align-items: center; gap: 28px; list-style: none; margin: 0; padding: 0; }
-  .nav-links a { text-decoration: none; color: var(--muted); font-size: 0.92rem; transition: color .15s ease; }
+  /* ---------- Header ---------- */
+  .site-header { position: sticky; top: 0; z-index: 50; background: var(--bg); border-bottom: 1px solid var(--line); }
+  .nav { display: flex; align-items: center; gap: 28px; height: 71px; }
+  .nav .lw-home-group { display: flex; }
+  @media (min-width: 1400px) { .nav .lw-home-group { padding-left: 0; } }
+  .brand { display: inline-flex; align-items: center; gap: 9px; text-decoration: none; font: 700 1.4rem/1 var(--body); }
+  .nav-links { display: flex; gap: 26px; margin-left: auto; font-size: 1.02rem; }
+  .nav-links a { color: var(--muted); text-decoration: none; padding: 8px 0; }
   .nav-links a:hover { color: var(--ink); }
-
-  .nav-cta {
-    display: inline-flex; align-items: center; gap: 8px;
-    background: var(--plum-dim); color: #fff;
-    padding: 9px 16px; border-radius: 8px;
-    font-size: 0.88rem; font-weight: 700; text-decoration: none;
-    border: 1px solid rgba(255,255,255,0.12);
-    transition: background .15s ease, transform .15s ease;
-    white-space: nowrap;
-  }
-  .nav-cta:hover { background: var(--plum); transform: translateY(-1px); }
-
-  /* ---------- Buttons ---------- */
-  .btn {
-    display: inline-flex; align-items: center; gap: 10px;
-    font-weight: 700; text-decoration: none;
-    padding: 14px 24px; border-radius: 10px;
-    font-size: 1rem; line-height: 1;
-    transition: transform .15s ease, box-shadow .15s ease, background .15s ease;
-    border: 1px solid transparent;
-  }
-  .btn svg { flex: none; }
-  .btn-primary { background: var(--plum-dim); color: #fff; box-shadow: 0 8px 24px -8px rgba(142,91,166,0.6); }
-  .btn-primary:hover { background: var(--plum); transform: translateY(-2px); box-shadow: 0 12px 28px -8px rgba(182,129,208,0.65); }
-  .btn-ghost { background: rgba(255,255,255,0.03); color: var(--ink); border-color: var(--border); }
-  .btn-ghost:hover { background: rgba(255,255,255,0.07); border-color: #4d3a5f; transform: translateY(-2px); }
+  .nav-cta { border: 2px solid var(--plum); border-radius: 8px; padding: 7px 18px; font-weight: 700; color: var(--plum); text-decoration: none; white-space: nowrap; }
+  .nav-cta:hover { background: var(--plum); color: var(--on-plum); }
 
   /* ---------- Hero ---------- */
-  .hero { padding-top: 88px; padding-bottom: 72px; }
-  .hero-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,500px); gap: 56px; align-items: center; }
-  .hero h1 { font-size: clamp(2.1rem, 4.6vw, 3.3rem); line-height: 1.08; margin-bottom: 22px; }
-  .hero h1 .accent { color: var(--plum); }
-  .hero-sub { color: var(--muted); font-size: 1.14rem; max-width: 54ch; margin-bottom: 30px; }
-  .hero-actions { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 30px; }
-  .hero-meta { display: flex; flex-wrap: wrap; gap: 10px 22px; color: var(--faint); font-size: 0.86rem; font-family: var(--font-mono); }
-  .hero-meta span { display: inline-flex; align-items: center; gap: 7px; }
-  .hero-meta svg { flex: none; opacity: .8; }
+  .hero { padding-top: clamp(24px, 4vh, 44px); }
+  .hero-top { display: block; }
+  .hero-copy { padding-bottom: 28px; }
+  h1 { font-size: clamp(2.2rem, 5.2vw, 4.2rem); line-height: 1.05; }
+  h1 span { display: block; }
+  .hero-sub { max-width: 41rem; margin-top: 18px; color: var(--muted); font-size: 1.2rem; line-height: 1.45; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-top: 24px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 52px; padding: 0 26px; border: 0; border-radius: 8px; background: var(--plum); color: var(--on-plum); font: 700 1.08rem/1 var(--body); text-decoration: none; white-space: nowrap; cursor: pointer; transition: background-color .15s; }
+  .btn:hover { background: var(--plum-lift); }
+  .quiet { padding: 12px 0; font-weight: 700; text-decoration-thickness: 2px; text-decoration-color: var(--line); text-underline-offset: 6px; }
+  .quiet:hover { text-decoration-color: currentColor; }
 
-  /* ---------- Code windows ---------- */
-  .code-window {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    overflow: hidden;
-    box-shadow: 0 30px 60px -20px rgba(0,0,0,0.7);
-  }
-  .code-bar {
-    display: flex; align-items: center; gap: 8px;
-    padding: 11px 14px;
-    background: var(--surface-2);
-    border-bottom: 1px solid var(--border);
-  }
-  .term-dot { width: 11px; height: 11px; border-radius: 50%; }
-  .term-dot.r { background: #E5645B; }
-  .term-dot.y { background: #E0AC4C; }
-  .term-dot.g { background: #4CB874; }
-  .code-filename { margin-inline: auto; font-family: var(--font-mono); font-size: 0.78rem; color: var(--faint); transform: translateX(-18px); }
-  .copy-btn {
-    font-family: var(--font-mono); font-size: 0.76rem;
-    color: var(--muted);
-    background: rgba(255,255,255,0.04);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 5px 10px;
-    display: inline-flex; align-items: center; gap: 6px;
-    cursor: pointer;
-    transition: color .15s ease, border-color .15s ease, background .15s ease;
-  }
-  .copy-btn:hover { color: var(--ink); border-color: #4d3a5f; background: rgba(255,255,255,0.08); }
-  .copy-btn svg { flex: none; }
-  .code-body { margin: 0; padding: 20px 22px 24px; overflow-x: auto; font-family: var(--font-mono); font-size: 0.85rem; line-height: 1.7; }
-  .code-body code { white-space: pre; }
-  .tok-punc { color: var(--faint); }
-  .tok-key { color: var(--glass); }
-  .tok-str { color: var(--amber); }
-  .tok-fn  { color: var(--plum); }
-  .tok-com { color: var(--faint); font-style: italic; }
-  .tok-out { color: var(--green); }
+  /* ---------- The desk: every column is a rolodex card that turns over ---------- */
+  .desk { position: relative; border-radius: 12px; background: var(--desk); padding: 8px 26px 24px; }
+  .desk.over { outline: 3px dashed var(--plum); outline-offset: -10px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 2px 26px; }
+  .tabs button { padding: 14px 0 12px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--muted); font-weight: 600; cursor: pointer; }
+  .tabs button:hover { color: var(--ink); }
+  .tabs button[aria-pressed="true"] { color: var(--ink); border-color: var(--plum); }
+  .tabs .own { margin-left: auto; }
+  .rack { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: 20px 12px; margin-top: 16px; }
+  .strip { min-width: 0; perspective: 900px; }
+  .tag { display: block; position: relative; margin: 0 6px; }
+  .tag input { width: 100%; height: 38px; padding: 0 10px; border: 1px solid var(--muted); border-radius: 4px; background: transparent; font: 400 .92rem/1 var(--mono); text-align: center; text-overflow: ellipsis; }
+  .tag input:hover { border-color: var(--plum); }
+  .tag input:focus { outline: 0; border: 2px solid var(--plum); background: var(--paper); }
+  .strip::before { content: ""; display: block; width: 2px; height: 14px; margin: 0 auto; background: var(--muted); order: 1; }
+  .strip { display: flex; flex-direction: column; }
+  .tag { order: 0; } .card { order: 2; }
+  .card { flex: 1; display: grid; transform-style: preserve-3d; }
+  .face { grid-area: 1 / 1; display: flex; flex-direction: column; min-width: 0; min-height: 172px; padding: 12px 12px 14px; border-radius: 8px; background: var(--paper); backface-visibility: hidden; }
+  .face b { display: block; font: 700 1rem/1.25 var(--mono); letter-spacing: -.03em; color: var(--plum); overflow-wrap: anywhere; }
+  .face .how { display: block; margin: 3px 0 9px; padding-bottom: 9px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: .9rem; line-height: 1.25; }
+  .face .cells span { display: block; padding: 3px 0; font-size: .92rem; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .face .cells .warn { text-decoration: underline wavy var(--plum) 1.5px; text-underline-offset: 4px; }
+  .face .cells span:empty::before { content: "\00a0"; }
+  .messy { visibility: hidden; background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
+  .messy b { color: var(--muted); font-weight: 400; } .messy .cells span { font-family: var(--mono); font-size: .9rem; color: var(--muted); }
+  .none .clean { background: transparent; box-shadow: inset 0 0 0 1.5px var(--line); }
+  .none .clean b { color: var(--muted); }
+  .spin .messy, .back .messy { visibility: visible; } .back .clean { visibility: hidden; }
+  .spin .clean { transform: rotateX(180deg); }
+  .desk-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin-top: 22px; }
+  .score { font: 700 clamp(1.3rem, 2vw, 1.6rem)/1.2 var(--body); }
+  .desk-foot p { color: var(--muted); font-size: 1rem; }
+  .desk-foot .score { color: var(--ink); }
+  .desk-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+  .small { min-height: 42px; padding: 0 18px; border: 1.5px solid var(--plum); border-radius: 8px; background: transparent; color: var(--plum); font-weight: 700; font-size: 1rem; cursor: pointer; }
+  .small:hover { background: var(--plum); color: var(--on-plum); }
+  .small:disabled { opacity: .5; cursor: default; background: transparent; color: var(--plum); }
+  .here { margin-top: 12px; color: var(--muted); font-size: 1rem; }
+  .paste { margin-top: 16px; }
+  .paste label { display: block; margin-bottom: 8px; font-weight: 600; }
+  .paste textarea { display: block; width: 100%; height: 220px; padding: 14px 16px; border: 1.5px solid var(--muted); border-radius: 10px; background: var(--paper); font: 400 1rem/1.6 var(--mono); resize: vertical; }
+  .paste textarea::placeholder { color: var(--muted); opacity: 1; }
+  .paste-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 12px; }
+  .paste-row input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  .paste-row label { display: inline-flex; align-items: center; margin: 0; }
+  .paste-row input:focus-visible + label { outline: 3px solid var(--plum); outline-offset: 3px; }
 
-  /* ---------- Section shells ---------- */
-  .section { padding-block: 88px; }
-  .section-head { max-width: 660px; margin-bottom: 48px; }
-  .section-head h2 { font-size: clamp(1.6rem, 3vw, 2.2rem); margin-bottom: 14px; }
-  .section-head p { color: var(--muted); font-size: 1.05rem; }
-  .divider { height: 1px; background: linear-gradient(90deg, transparent, var(--border) 20%, var(--border) 80%, transparent); border: none; margin: 0; }
+  /* ---------- Sections ---------- */
+  .section { padding-block: clamp(76px, 10vw, 132px); }
+  .section + .section { padding-top: 0; }
+  .lead { max-width: 40rem; margin-top: 14px; color: var(--muted); font-size: 1.2rem; line-height: 1.45; }
 
-  /* ---------- The mess table ---------- */
-  .mess-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
-  table.mess { border-collapse: collapse; width: 100%; font-size: 0.9rem; min-width: 640px; }
-  table.mess th, table.mess td { padding: 13px 18px; text-align: left; border-bottom: 1px solid var(--border); }
-  table.mess tr:last-child td { border-bottom: none; }
-  table.mess thead th { color: var(--faint); font-family: var(--font-mono); font-size: 0.76rem; letter-spacing: .1em; text-transform: uppercase; font-weight: 600; background: var(--surface-2); }
-  table.mess tbody th { font-weight: 600; color: var(--ink); }
-  table.mess td { font-family: var(--font-mono); color: var(--amber); }
-  table.mess tr.canon { background: rgba(182,129,208,0.09); }
-  table.mess tr.canon th { color: var(--plum); }
-  table.mess tr.canon td { color: var(--plum); font-weight: 700; }
+  .pile { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 36px 64px; margin-top: 44px; }
+  .aliases { display: flex; flex-wrap: wrap; gap: 10px 10px; }
+  .aliases span { padding: 5px 11px; border: 1px solid var(--muted); border-radius: 4px; font: 400 .95rem/1.4 var(--mono); }
+  .pile-one { text-align: left; }
+  .pile-one b { display: block; font: 700 clamp(1.9rem, 3.6vw, 2.8rem)/1.1 var(--mono); letter-spacing: -.04em; color: var(--plum); }
+  .pile-one span { display: block; max-width: 15rem; margin-top: 8px; color: var(--muted); line-height: 1.4; }
 
-  /* ---------- Cards ---------- */
-  .feature-grid { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 20px; }
-  .feature-grid.three { grid-template-columns: repeat(3, minmax(0,1fr)); }
-  .card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 26px 24px;
-    transition: border-color .15s ease, transform .15s ease, background .15s ease;
+  .sheet-wrap { margin-top: 48px; overflow-x: auto; }
+  .sheet { width: 100%; min-width: 640px; border-collapse: collapse; text-align: left; }
+  .sheet th, .sheet td { padding: 13px 18px 13px 0; border-top: 1px solid var(--line); vertical-align: top; }
+  .sheet thead th { border: 0; color: var(--muted); font-weight: 500; font-size: 1rem; }
+  .sheet tbody th { font-weight: 700; }
+  .sheet.names td { font: 400 1rem/1.5 var(--mono); }
+  .sheet td { color: var(--muted); }
+  .sheet .canon > * { border-top: 3px solid var(--plum); color: var(--plum); font-weight: 700; }
+  .aside { max-width: 44rem; margin-top: 26px; color: var(--muted); }
+  .aside b, .aside strong { color: var(--ink); }
+
+  /* Pipeline: one name, four tries */
+  .try { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: 40px 72px; margin-top: 40px; align-items: start; }
+  .try-in label { display: block; font-weight: 600; }
+  .try-in input { width: 100%; height: 58px; margin: 8px 0 18px; padding: 0 16px; border: 2px solid var(--plum); border-radius: 10px; background: var(--paper); font: 400 1.25rem/1 var(--mono); }
+  .try-in input + label + input, .try-in .value { height: 48px; border: 1.5px solid var(--muted); font-size: 1.05rem; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chips button { min-height: 40px; padding: 0 14px; border: 1px solid var(--muted); border-radius: 4px; background: none; font: 400 .98rem/1 var(--mono); cursor: pointer; }
+  .chips button:hover { border-color: var(--plum); color: var(--plum); }
+  .steps { counter-reset: s; }
+  .steps li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 20px; padding: 16px 0 18px 58px; border-top: 1px solid var(--line); counter-increment: s; }
+  .steps li::before { content: counter(s); position: absolute; left: 0; top: 17px; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; border: 2px solid var(--line); color: var(--muted); font: 700 1.2rem/1 var(--body); transition: background-color .25s, color .25s, border-color .25s; }
+  .steps h3 span { margin-left: 8px; color: var(--muted); font-weight: 400; font-size: 1rem; }
+  .steps p { grid-column: 1 / -1; color: var(--muted); }
+  .steps output { font: 700 1.02rem/1.4 var(--mono); color: var(--muted); font-weight: 400; text-align: right; }
+  .steps .hit::before { background: var(--plum); border-color: var(--plum); color: var(--on-plum); }
+  .steps .hit output { color: var(--plum); font-weight: 700; }
+  .steps .rest h3 { color: var(--muted); }
+
+  /* Values */
+  .two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 48px 72px; align-items: start; }
+  .two > * { min-width: 0; }
+  .facts { display: grid; gap: 16px; margin-top: 26px; }
+  .facts li { color: var(--muted); } .facts b { color: var(--ink); }
+  .turns { border-radius: 10px; background: var(--desk); padding: 10px 24px; }
+  .turns > div { display: grid; grid-template-columns: minmax(0, 1fr) 22px minmax(0, 1fr); align-items: center; gap: 4px 12px; padding: 14px 0; border-top: 1px solid var(--line); }
+  .turns > div:first-child { border: 0; }
+  .turns .was { font: 400 .98rem/1.4 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+  .turns .now { font-weight: 700; font-size: 1.1rem; overflow-wrap: anywhere; }
+  .turns svg { color: var(--plum); }
+  .js .turns .now, .js .turns svg { opacity: 0; transform: rotateX(80deg); transition: transform .5s var(--ease), opacity .3s; transition-delay: calc(var(--i) * 90ms); }
+  .js .turns.seen .now, .js .turns.seen svg { opacity: 1; transform: none; }
+
+  /* Scale */
+  .specs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 48px; margin-top: 40px; }
+  .specs > div { padding: 20px 0 24px; border-top: 2px solid var(--line); }
+  .specs p { margin-top: 5px; color: var(--muted); }
+  .code { margin-top: 34px; border-radius: 10px; background: var(--deep); color: #F5F0FA; overflow: hidden; }
+  .code-tabs { display: flex; gap: 24px; padding: 6px 26px 0; border-bottom: 1px solid #4A3759; }
+  .code-tabs button { padding: 12px 0 10px; border: 0; border-bottom: 3px solid transparent; background: none; color: #C4B5D2; font-weight: 600; cursor: pointer; }
+  .code-tabs button[aria-pressed="true"] { color: #fff; border-color: #C898DF; }
+  .code-tabs :focus-visible { outline-color: #C898DF; }
+  .code-pair { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+  .code pre { padding: 24px 26px; overflow-x: auto; font: 400 1rem/1.65 var(--mono); }
+  .code pre + pre, .code .result { border-left: 1px solid #4A3759; color: #D9B4EA; }
+  .tok-com { color: #A999B8; }
+
+  /* Fields */
+  .numbers { display: flex; flex-wrap: wrap; gap: 28px 72px; margin-top: 40px; }
+  .numbers dt { font: 700 clamp(2.4rem, 4.6vw, 3.6rem)/1.05 var(--body); letter-spacing: -.03em; }
+  .numbers dd { color: var(--muted); font-size: 1.1rem; }
+  .fields { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 40px; font: 400 1.02rem/1.6 var(--mono); letter-spacing: -.02em; color: var(--muted); }
+  .fields .hot { color: var(--on-plum); background: var(--plum); border-radius: 4px; padding: 0 8px; margin-inline: -4px; }
+
+  /* Compare */
+  .others { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px 48px; margin-top: 36px; }
+  .others p { margin-top: 5px; color: var(--muted); }
+  .studio-quote { max-width: 54rem; margin-top: 72px; }
+  .studio-quote p { font-size: clamp(1.25rem, 2.3vw, 1.65rem); line-height: 1.42; font-weight: 500; }
+  .studio-quote footer { margin-top: 12px; color: var(--muted); } .studio-quote cite { font-style: normal; }
+
+  /* FAQ */
+  .faq { display: grid; grid-template-columns: minmax(0, .7fr) minmax(0, 1.4fr); gap: 32px 72px; align-items: start; }
+  .faq-item { border-top: 1px solid var(--line); } .faq-item:last-child { border-bottom: 1px solid var(--line); }
+  .faq-item summary { display: flex; justify-content: space-between; gap: 20px; padding: 18px 0; font-weight: 650; font-size: 1.1rem; cursor: pointer; list-style: none; }
+  .faq-item summary::-webkit-details-marker { display: none; }
+  .faq-item summary::after { content: "+"; flex: none; font: 700 1.7rem/1 var(--body); color: var(--plum); transition: transform .2s; }
+  .faq-item[open] summary::after { transform: rotate(45deg); }
+  .faq-a { padding: 0 44px 22px 0; color: var(--muted); }
+
+  /* Close and footer stay plum in both themes: the studio mark is white. */
+  .close { background: #4A2556; color: #fff; }
+  .close-in { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 32px; padding-top: clamp(56px, 8vw, 96px); }
+  .close-copy { padding-bottom: clamp(56px, 8vw, 96px); }
+  .close h2 { font-size: clamp(2rem, 4.2vw, 3.2rem); max-width: 14em; }
+  .close p { max-width: 34rem; margin-top: 16px; font-size: 1.2rem; color: #EADDF1; }
+  .close .btn { background: #fff; color: #4A2556; } .close .btn:hover { background: #EFE3F6; }
+  .close .quiet { text-decoration-color: #A67CB4; }
+  .close :focus-visible, .site-footer :focus-visible { outline-color: #fff; }
+  .site-footer { padding-block: 44px 96px; background: #2B1533; color: #BBA9C8; font-size: 1rem; }
+  .footer-grid { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px 48px; }
+  .footer-links { display: flex; flex-wrap: wrap; gap: 4px 22px; }
+  .footer-links a { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; color: #DCCFE6; text-decoration: none; }
+  .footer-links a:hover { color: #fff; }
+  .footer-fleet { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 22px; margin-top: 26px; }
+  .footer-meta { margin-top: 14px; }
+
+  @media (max-width: 960px) {
+    .nav-links { display: none; } .nav-cta { margin-left: auto; }
+    .two, .try, .faq { grid-template-columns: minmax(0, 1fr); }
+    .specs, .others { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .pile { grid-template-columns: minmax(0, 1fr); }
+    .rack { grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); }
   }
-  .card:hover { border-color: #4d3a5f; transform: translateY(-3px); background: var(--surface-2); }
-  .card-icon {
-    width: 42px; height: 42px; border-radius: 10px;
-    display: flex; align-items: center; justify-content: center;
-    margin-bottom: 16px;
-    background: rgba(182,129,208,0.15);
-    color: var(--plum);
-    font-family: var(--font-mono);
-    font-weight: 700;
+  @media (max-width: 720px) {
+    body { font-size: 17px; }
+    .container { padding-inline: 20px; }
+    .nav { gap: 12px; } .brand { font-size: 1.2rem; } .nav-cta { padding: 6px 12px; font-size: .95rem; }
+    .hero { padding-top: 20px; }
+    .hero-top { display: block; position: relative; }
+    .hero-copy { padding-bottom: 18px; }
+    .hero-sub { font-size: 1.1rem; margin-top: 12px; }
+    .actions { margin-top: 16px; gap: 6px 20px; }
+    .btn { min-height: 48px; padding-inline: 22px; }
+    .desk { margin-inline: -8px; padding: 4px 14px 20px; border-radius: 12px; }
+    .tabs { gap: 0 18px; } .tabs button { padding: 10px 0 8px; } .tabs .own { margin-left: 0; }
+    .rack { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 10px; margin-top: 12px; }
+    .face { min-height: 142px; }
+    .strip:last-child:nth-child(odd) { grid-column: 1 / -1; }
+    .face .cells span:nth-child(n + 3) { display: none; }
+    .specs, .others, .code-pair { grid-template-columns: minmax(0, 1fr); }
+    .specs > div { padding: 14px 0 18px; }
+    .code pre + pre, .code .result { border-left: 0; border-top: 1px solid #4A3759; }
+    .code pre { font-size: .9rem; padding: 18px; }
+    .turns { padding: 6px 16px; }
+    .faq-a { padding-right: 0; }
+    .close-in { grid-template-columns: minmax(0, 1fr); }
   }
-  .card.glassy .card-icon { background: rgba(126,200,232,0.14); color: var(--glass); }
-  .card h3 { font-size: 1.04rem; margin-bottom: 9px; }
-  .card h3 code { font-family: var(--font-mono); font-size: 0.92em; color: var(--plum); }
-  .card p { color: var(--muted); font-size: 0.94rem; }
-  .card .strat { display: block; margin-top: 12px; font-family: var(--font-mono); font-size: 0.74rem; color: var(--faint); }
-
-  /* ---------- Split section ---------- */
-  .split .container { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 56px; align-items: center; }
-  .split-copy h2 { font-size: clamp(1.6rem, 3vw, 2.1rem); margin-bottom: 16px; }
-  .split-copy p { color: var(--muted); margin-bottom: 16px; }
-  .split-copy ul { margin: 0 0 8px; padding-left: 0; list-style: none; display: grid; gap: 12px; }
-  .split-copy li { display: flex; gap: 10px; color: var(--muted); font-size: 0.95rem; align-items: flex-start; }
-  .split-copy li svg { flex: none; margin-top: 4px; color: var(--plum); }
-  .split-copy li b { color: var(--ink); font-weight: 600; }
-
-  /* ---------- Callout ---------- */
-  .note {
-    margin-top: 26px;
-    display: flex; gap: 14px; align-items: flex-start;
-    background: rgba(126,200,232,0.07);
-    border: 1px solid rgba(126,200,232,0.22);
-    border-radius: 12px;
-    padding: 18px 20px;
+  @media (max-width: 370px) { .nav { gap: 8px; } .nav-cta { padding: 6px 9px; font-size: .86rem; } .brand { font-size: 1.08rem; gap: 5px; } .brand img { width: 28px; height: 28px; } .btn { padding-inline: 16px; } }
+  @media (max-width: 480px) { p code, li code, summary code { overflow-wrap: anywhere; } }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .js .turns .now, .js .turns svg { transform: none; opacity: 1; }
   }
-  .note svg { flex: none; color: var(--glass); margin-top: 2px; }
-  .note p { color: var(--muted); font-size: 0.94rem; }
-  .note b { color: var(--ink); }
-  .studio-quote {
-    margin: 28px 0 0;
-    padding: 18px 22px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-left: 3px solid var(--plum);
-    border-radius: 12px;
-  }
-  .studio-quote p { color: var(--ink); font-size: 0.96rem; }
-  .studio-quote footer { margin-top: 8px; color: var(--faint); font-family: var(--font-mono); font-size: 0.78rem; }
-  .studio-quote cite { font-style: normal; }
-  .compare-wrap { margin-top: 28px; }
-
-  /* ---------- Canonical field cloud ---------- */
-  .fields { display: flex; flex-wrap: wrap; gap: 8px; }
-  .fields span {
-    font-family: var(--font-mono);
-    font-size: 0.8rem;
-    color: var(--muted);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    padding: 5px 12px;
-  }
-  .fields span.hot { color: var(--plum); border-color: rgba(182,129,208,0.45); background: rgba(182,129,208,0.09); }
-
-  /* ---------- FAQ ---------- */
-  .faq-list { display: grid; gap: 28px; max-width: 760px; }
-  .faq-list h3 { font-size: 1.04rem; margin-bottom: 9px; color: var(--ink); }
-  .faq-list p { color: var(--muted); font-size: 0.94rem; }
-
-  /* ---------- Final CTA ---------- */
-  .cta-final { text-align: center; padding-block: 96px; }
-  .cta-final h2 { font-size: clamp(1.8rem, 4vw, 2.6rem); margin-bottom: 18px; }
-  .cta-final p { color: var(--muted); font-size: 1.08rem; max-width: 54ch; margin: 0 auto 34px; }
-  .cta-final .hero-actions { justify-content: center; }
-
-  /* ---------- Footer ---------- */
-  .site-footer { border-top: 1px solid var(--border); padding-block: 44px; }
-  .footer-grid { display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
-  .footer-logo img { height: 22px; width: auto; }
-  .footer-links { display: flex; gap: 26px; flex-wrap: wrap; list-style: none; margin: 0; padding: 0; }
-  .footer-links a { color: var(--muted); text-decoration: none; font-size: 0.9rem; display: inline-flex; align-items: center; gap: 8px; }
-  .footer-links a:hover { color: var(--ink); }
-  .footer-links img { width: 17px; height: 17px; filter: invert(1) brightness(1.6); }
-  .footer-meta { color: var(--faint); font-size: 0.82rem; font-family: var(--font-mono); margin-top: 22px; text-align: center; }
-  .footer-fleet { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--border); }
-  .footer-fleet-label { color: var(--faint); font-size: 0.78rem; font-family: var(--font-mono); white-space: nowrap; }
-  .footer-fleet .footer-links { gap: 20px; }
-  .footer-fleet .footer-links a { font-size: 0.86rem; }
-
-  /* ---------- Responsive ---------- */
-  @media (max-width: 1080px){
-    .feature-grid { grid-template-columns: repeat(2, 1fr); }
-  }
-  @media (max-width: 980px){
-    .hero-grid { grid-template-columns: 1fr; }
-    .hero { padding-top: 40px; }
-    .feature-grid.three { grid-template-columns: repeat(2, 1fr); }
-    .split .container { grid-template-columns: 1fr; }
-    .split-copy { order: 1; }
-    .split .code-window { order: 2; }
-  }
-  @media (max-width: 680px){
-    .nav-links { display: none; }
-    .feature-grid, .feature-grid.three { grid-template-columns: 1fr; }
-    .section { padding-block: 60px; }
-    .hero { padding-bottom: 50px; }
-    .footer-grid { flex-direction: column; align-items: flex-start; }
-    .code-body { font-size: 0.76rem; }
-  }
-  /* FAQ, collapsed. Eight expanded answers were a third of this page's words and all
-     of them below the fold; a summary row per question keeps the coverage (and the
-     FAQPage rich result) without the wall. Same pattern as RepoYeti and SageThumbs.
-     Every answer is also in the FAQPage JSON-LD, so nothing is lost by collapsing. */
-  .faq-list{display:grid;gap:9px;max-width:840px}
-  .faq-item{background:var(--surface);border:1px solid var(--border);border-radius:10px}
-  .faq-item>summary{cursor:pointer;list-style:none;padding:14px 16px;font-weight:600;color:var(--ink);display:flex;align-items:center;gap:12px;transition:color .15s}
-  .faq-item>summary::-webkit-details-marker{display:none}
-  .faq-item>summary::after{content:"+";margin-left:auto;font-size:17px;line-height:1;color:var(--muted)}
-  .faq-item[open]>summary::after{content:"\2212"}
-  .faq-item>summary:hover{color:var(--plum)}
-  .faq-item>summary:focus-visible{outline:2px solid var(--plum);outline-offset:-2px;border-radius:10px}
-  .faq-a{padding:0 16px 15px;margin:0;color:var(--muted);line-height:1.6;max-width:72ch}
 </style>
 <style>
 /* Back to the parent studio: a bare arrow at the top left of the page.
@@ -606,7 +541,7 @@ a.lw-parent:hover .lw-tip,a.lw-parent:focus-visible .lw-tip{opacity:1;visibility
 <header class="site-header">
   <nav class="nav container" aria-label="Primary">
     <span class="lw-home-group"><a class="brand" href="#top">
-      <img src="assets/icon-96.webp" alt="" width="30" height="30">
+      <img src="assets/icon-96.webp" alt="" width="34" height="34">
       <span class="brand-name">rolodexter</span>
     </a></span>
     <ul class="nav-links">
@@ -623,73 +558,94 @@ a.lw-parent:hover .lw-tip,a.lw-parent:focus-visible .lw-tip{opacity:1;visibility
 
 <main id="top">
 
-  <!-- ============ HERO ============ -->
   <section class="hero container" aria-labelledby="hero-heading">
-    <div class="hero-grid">
-      <div>
-        <p class="eyebrow">rolodexter · v3.0.1 · python + typescript</p>
-        <h1 id="hero-heading">Every export names the same field differently. <span class="accent">Map them all to one schema.</span></h1>
-        <p class="hero-sub" id="about">Point it at a CRM payload, a form post, or a CSV nobody has opened since 2019, and get canonical fields with a confidence score.</p>
-        <div class="hero-actions">
-          <a class="btn btn-primary" href="https://pypi.org/project/rolodexter/">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v13m0 0-4.5-4.5M12 16l4.5-4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 19.5h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-            pip install rolodexter
-          </a>
-          <a class="btn btn-ghost" href="https://github.com/LunarWerxs/RoloDexter">
-            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2.15c-3.2.7-3.88-1.36-3.88-1.36-.53-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.7 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11 11 0 0 1 5.8 0c2.2-1.49 3.17-1.18 3.17-1.18.64 1.59.24 2.76.12 3.05.74.81 1.18 1.84 1.18 3.1 0 4.43-2.7 5.4-5.27 5.69.42.36.78 1.07.78 2.16v3.2c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></svg>
-            View on GitHub
-          </a>
-        </div>
-        <div class="hero-meta">
-          <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M12 21s-7-4.6-9.5-9C1 8.5 2.5 5 6 5c2 0 3.5 1.2 4 2 .5-.8 2-2 4-2 3.5 0 5 3.5 3.5 7-2.5 4.4-9.5 9-9.5 9Z" stroke="currentColor" stroke-width="1.6"/></svg> Free &amp; MIT-licensed</span>
-          <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M4 7h16M4 12h16M4 17h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg> 600+ aliases</span>
-          <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none"><rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" stroke-width="1.6"/><path d="M3 9h18" stroke="currentColor" stroke-width="1.6"/></svg> 62 canonical fields</span>
-          <span><svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M12 3a9 9 0 1 0 9 9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M17 3h4v4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg> 40 languages, on demand</span>
+    <div class="hero-top">
+      <div class="hero-copy">
+        <h1 id="hero-heading"><span>Messy contacts in.</span> <span>One clean schema out.</span></h1>
+        <p class="hero-sub" id="about">Point it at a CRM payload, a form post, or an old CSV export, and get canonical fields with a confidence score. For Python and TypeScript.</p>
+        <div class="actions">
+          <a class="btn" href="https://pypi.org/project/rolodexter/">pip install rolodexter</a>
+          <a class="quiet" href="https://www.npmjs.com/package/rolodexter">or from npm</a>
         </div>
       </div>
+    </div>
 
-      <div class="code-window">
-        <div class="code-bar">
-          <span class="term-dot r"></span><span class="term-dot y"></span><span class="term-dot g"></span>
-          <span class="code-filename">import.py</span>
-        </div>
-        <pre class="code-body"><code><span class="tok-key">from</span> rolodexter <span class="tok-key">import</span> ContactMapper
-
-mapper <span class="tok-punc">=</span> <span class="tok-fn">ContactMapper</span><span class="tok-punc">()</span>
-
-result <span class="tok-punc">=</span> mapper<span class="tok-punc">.</span><span class="tok-fn">map_payload</span><span class="tok-punc">({</span>
-    <span class="tok-str">"fname"</span><span class="tok-punc">:</span> <span class="tok-str">"jane"</span><span class="tok-punc">,</span>
-    <span class="tok-str">"surname"</span><span class="tok-punc">:</span> <span class="tok-str">"doe"</span><span class="tok-punc">,</span>
-    <span class="tok-str">"mobile"</span><span class="tok-punc">:</span> <span class="tok-str">"+1-650-253-0000"</span><span class="tok-punc">,</span>
-    <span class="tok-str">"employer"</span><span class="tok-punc">:</span> <span class="tok-str">"Tech Corp"</span><span class="tok-punc">,</span>
-    <span class="tok-str">"Column 1"</span><span class="tok-punc">:</span> <span class="tok-str">"jane.doe@example.com"</span><span class="tok-punc">,</span>
-<span class="tok-punc">})</span>
-
-<span class="tok-com"># result.normalized</span>
-<span class="tok-out">{
-  "first_name": "Jane",
-  "last_name":  "Doe",
-  "phone":      "+16502530000",
-  "company":    "Tech Corp",
-  "email":      "jane.doe@example.com"
-}</span></code></pre>
+    <div class="desk" id="desk">
+      <div class="tabs" role="group" aria-label="Sample contacts">
+        <button type="button" data-set="messy" aria-pressed="true">Mixed CSV</button>
+        <button type="button" data-set="google" aria-pressed="false">Google export</button>
+        <button type="button" data-set="typos" aria-pressed="false">Typos</button>
+        <button type="button" data-set="none" aria-pressed="false">No headers</button>
+        <button type="button" class="own" data-set="own" aria-pressed="false">Use your own</button>
       </div>
+      <form class="paste" id="paste" hidden>
+        <label for="rows">Paste rows with their header line, or drop a CSV here</label>
+        <textarea id="rows" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="fname,Phne,Column 3&#10;jane,(202) 555-0143,JANE@example.com"></textarea>
+        <div class="paste-row">
+          <button class="btn" type="submit">Match the columns</button>
+          <input type="file" id="file" accept=".csv,.tsv,.txt,text/csv,text/plain"><label class="small" for="file">Choose a CSV</label>
+        </div>
+      </form>
+      <div id="result">
+        <div class="rack" id="rack">
+          <div class="strip"><label class="tag"><input value="FNAME" aria-label="Column 1 name" data-col="0" maxlength="80" spellcheck="false" autocomplete="off"></label><div class="card"><div class="face messy" aria-hidden="true"><b>raw</b><span class="how">As it arrived</span><div class="cells"><span>jane</span><span>MARCUS</span><span>priya</span></div></div><div class="face clean"><b>first_name</b><span class="how">Exact, 1.0</span><div class="cells"><span>Jane</span><span>Marcus</span><span>Priya</span></div></div></div>
+</div>          <div class="strip"><label class="tag"><input value="surname" aria-label="Column 2 name" data-col="1" maxlength="80" spellcheck="false" autocomplete="off"></label><div class="card"><div class="face messy" aria-hidden="true"><b>raw</b><span class="how">As it arrived</span><div class="cells"><span>van der berg</span><span>o'neil</span><span>NAIR</span></div></div><div class="face clean"><b>last_name</b><span class="how">Exact, 1.0</span><div class="cells"><span>Van der Berg</span><span>O'Neil</span><span>Nair</span></div></div></div>
+</div>          <div class="strip"><label class="tag"><input value="Column 3" aria-label="Column 3 name" data-col="2" maxlength="80" spellcheck="false" autocomplete="off"></label><div class="card"><div class="face messy" aria-hidden="true"><b>raw</b><span class="how">As it arrived</span><div class="cells"><span title="JANE@Example.com">JANE@Example.com</span><span title="marcus@example.org ">marcus@example.org </span><span title="Priya.Nair@example.net">Priya.Nair@example.net</span></div></div><div class="face clean"><b>email</b><span class="how">From values, 0.6</span><div class="cells"><span title="jane@example.com">jane@example.com</span><span title="marcus@example.org">marcus@example.org</span><span title="priya.nair@example.net">priya.nair@example.net</span></div></div></div>
+</div>          <div class="strip"><label class="tag"><input value="mobilephone" aria-label="Column 4 name" data-col="3" maxlength="80" spellcheck="false" autocomplete="off"></label><div class="card"><div class="face messy" aria-hidden="true"><b>raw</b><span class="how">As it arrived</span><div class="cells"><span>(202) 555-0143</span><span>212.555.0178</span><span title="+44 20 7946 0958">+44 20 7946 0958</span></div></div><div class="face clean"><b>phone</b><span class="how">Exact, 1.0</span><div class="cells"><span>+12025550143</span><span>+12125550178</span><span>+442079460958</span></div></div></div>
+</div>          <div class="strip"><label class="tag"><input value="Job Titel" aria-label="Column 5 name" data-col="4" maxlength="80" spellcheck="false" autocomplete="off"></label><div class="card"><div class="face messy" aria-hidden="true"><b>raw</b><span class="how">As it arrived</span><div class="cells"><span>CTO</span><span>Head of Sales</span><span>Designer</span></div></div><div class="face clean"><b>job_title</b><span class="how">Fuzzy guess, 0.7</span><div class="cells"><span>CTO</span><span>Head of Sales</span><span>Designer</span></div></div></div>
+</div>          <div class="strip"><label class="tag"><input value="Organization 1 - Name" aria-label="Column 6 name" data-col="5" maxlength="80" spellcheck="false" autocomplete="off"></label><div class="card"><div class="face messy" aria-hidden="true"><b>raw</b><span class="how">As it arrived</span><div class="cells"><span>Tech Corp</span><span>Blue Harbor</span><span>Kite &amp; Co</span></div></div><div class="face clean"><b>company</b><span class="how">Normalized, 0.95</span><div class="cells"><span>Tech Corp</span><span>Blue Harbor</span><span>Kite &amp; Co</span></div></div></div>
+</div>          <div class="strip"><label class="tag"><input value="Billing State" aria-label="Column 7 name" data-col="6" maxlength="80" spellcheck="false" autocomplete="off"></label><div class="card"><div class="face messy" aria-hidden="true"><b>raw</b><span class="how">As it arrived</span><div class="cells"><span>california</span><span>New York</span><span>tx</span></div></div><div class="face clean"><b>state</b><span class="how">Normalized, 0.95</span><div class="cells"><span>CA</span><span>NY</span><span>TX</span></div></div></div>
+</div>        </div>
+        <script>
+        /* Show the original side before first paint; the script below turns the cards over. */
+        if (!matchMedia('(prefers-reduced-motion: reduce)').matches) document.getElementById('rack').classList.add('back');
+        </script>
+        <div class="desk-foot">
+          <div role="status">
+            <div class="score" id="score">7 of 7 columns matched</div>
+            <p id="note">5 by name, 1 typo guessed, 1 read from the values. Edit any column name to test it.</p>
+          </div>
+          <div class="desk-buttons">
+            <button class="small" type="button" id="flip" aria-pressed="false">Show original</button>
+            <button class="small" type="button" id="copy">Copy clean CSV</button>
+          </div>
+        </div>
+      </div>
+      <p class="here">Made-up contacts. RoloDexter's own matcher runs in this tab and nothing is sent. Phones without a country code read as US.</p>
     </div>
   </section>
 
-  <hr class="divider">
-
-  <!-- ============ THE PROBLEM ============ -->
   <section class="section" id="problem" aria-labelledby="problem-heading">
     <div class="container">
-      <div class="section-head">
-        <p class="eyebrow">// the problem</p>
-        <h2 id="problem-heading">Nobody agrees on what to call a phone number.</h2>
-        <p>Every CRM and CSV export invents its own names for the same five fields. Hand-written mapping works until the next integration.</p>
+      <h2 id="problem-heading">Nobody agrees on what to call a phone number.</h2>
+      <p class="lead">Every CRM and CSV export invents its own names for the same five fields. Hand-written mapping works until the next integration.</p>
+      <div class="pile" data-see>
+        <div class="aliases" role="list" aria-label="Column names that all resolve to phone">
+          <span role="listitem">mobilephone</span>
+          <span role="listitem">PHONE</span>
+          <span role="listitem">Phone 1 - Value</span>
+          <span role="listitem">tel</span>
+          <span role="listitem">cell</span>
+          <span role="listitem">contact_number</span>
+          <span role="listitem">phne_nmbr</span>
+          <span role="listitem">phoneNumber</span>
+          <span role="listitem">Primary Phone</span>
+          <span role="listitem">phone.number</span>
+          <span role="listitem">Telefone</span>
+          <span role="listitem">Phone #</span>
+          <span role="listitem">cellular</span>
+          <span role="listitem">Cell Phone</span>
+          <span role="listitem">telephone</span>
+          <span role="listitem">MobilePhone</span>
+          <span role="listitem">mobile_number</span>
+          <span role="listitem">primary_phone_number</span>
+          <span role="listitem">mobile</span>
+          <span role="listitem">cell_number</span>
+        </div>
+        <div class="pile-one"><b>phone</b><span>Every one of these lands here.</span></div>
       </div>
-
-      <div class="mess-wrap">
-        <table class="mess">
+      <div class="sheet-wrap" tabindex="0" role="region" aria-label="What five sources call the same field">
+        <table class="sheet names">
           <thead>
             <tr><th scope="col">Service</th><th scope="col">First name</th><th scope="col">Phone</th><th scope="col">Company</th></tr>
           </thead>
@@ -703,206 +659,137 @@ result <span class="tok-punc">=</span> mapper<span class="tok-punc">.</span><spa
           </tbody>
         </table>
       </div>
-
-      <div class="note">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z" stroke="currentColor" stroke-width="1.6"/></svg>
-        <p><b>Even <code class="cls">Column A</code> is recoverable.</b> With a meaningless header it reads the value's shape instead, so an email still lands on <code class="cls">email</code>.</p>
-      </div>
+      <p class="aside"><b>Even <code>Column A</code> is recoverable.</b> With a meaningless header it reads the value's shape instead, so an email still lands on <code>email</code>.</p>
     </div>
   </section>
 
-  <hr class="divider">
-
-  <!-- ============ PIPELINE ============ -->
   <section class="section" id="pipeline" aria-labelledby="pipeline-heading">
     <div class="container">
-      <div class="section-head">
-        <p class="eyebrow">// four-layer matching</p>
-        <h2 id="pipeline-heading">Four strategies, tried in order of certainty.</h2>
-        <p>Every field walks the chain until something matches, and the strategy that caught it sets the confidence you get back.</p>
+      <h2 id="pipeline-heading">Four strategies, tried in order of certainty.</h2>
+      <p class="lead">Every field walks the chain until something matches, and the strategy that caught it sets the confidence you get back.</p>
+      <div class="try">
+        <div class="try-in">
+          <label for="name">Type a column name</label>
+          <input id="name" value="phne_nmbr" maxlength="80" spellcheck="false" autocomplete="off" autocapitalize="off">
+          <label for="value">A value from that column, if you have one</label>
+          <input class="value" id="value" value="" maxlength="120" spellcheck="false" autocomplete="off" autocapitalize="off">
+          <div class="chips">
+            <button type="button" data-name="FNAME">FNAME</button>
+            <button type="button" data-name="Billing State">Billing State</button>
+            <button type="button" data-name="Comapny">Comapny</button>
+            <button type="button" data-name="Column X" data-value="jane@test.com">Column X</button>
+          </div>
+        </div>
+        <ol class="steps" id="steps">
+          <li class="miss"><h3>Exact<span>confidence 1.0</span></h3><output>no match</output><p>An O(1) lookup against 600+ known aliases across 62 canonical fields. This is where most real payloads land.</p></li>
+          <li class="miss"><h3>Normalized<span>0.95</span></h3><output>no match</output><p>Handles <code>CamelCase</code>, <code>dot.path</code>, spaces to underscores, and other casing variants.</p></li>
+          <li class="hit"><h3>Fuzzy<span>0.70 to 0.85</span></h3><output>phone, 0.7</output><p>Typos survive. <code>phne_nmbr</code> still resolves to <code>phone</code>, and you can see that it was a guess.</p></li>
+          <li class="rest"><h3>Heuristic<span>0.6</span></h3><output>not needed</output><p>No usable header? It reads the data instead, detecting emails, phones, URLs, and postal codes by shape.</p></li>
+        </ol>
       </div>
-
-      <div class="feature-grid">
-        <div class="card">
-          <div class="card-icon">1</div>
-          <h3>Exact</h3>
-          <p>An O(1) lookup against 600+ known aliases across 62 canonical fields. This is where most real payloads land.</p>
-          <span class="strat">confidence 1.0</span>
-        </div>
-        <div class="card">
-          <div class="card-icon">2</div>
-          <h3>Normalized</h3>
-          <p>Handles <code class="cls">CamelCase</code>, <code class="cls">dot.path</code>, spaces to underscores, and the rest of the casing zoo.</p>
-          <span class="strat">high confidence</span>
-        </div>
-        <div class="card glassy">
-          <div class="card-icon">3</div>
-          <h3>Fuzzy</h3>
-          <p>Typos survive. <code class="cls">phne_nmbr</code> still resolves to <code class="cls">phone</code>, and you can see that it was a guess.</p>
-          <span class="strat">confidence 0.70–0.85</span>
-        </div>
-        <div class="card glassy">
-          <div class="card-icon">4</div>
-          <h3>Heuristic</h3>
-          <p>No usable header? It reads the data instead, detecting emails, phones, URLs, and postal codes by shape.</p>
-          <span class="strat">confidence 0.6</span>
-        </div>
-      </div>
-
-      <div class="note">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M12 8v5m0 3h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.6"/></svg>
-        <p><b>Nothing is silent.</b> Non-fatal issues come back as warnings; strict mode turns a low-confidence guess into a loud failure.</p>
-      </div>
-      <blockquote class="studio-quote">
-        <p>"Every CRM import starts with the same glue code for firstname and FNAME. RoloDexter keeps one shared alias table across Python and TypeScript and scores every guess."</p>
-        <footer><cite>LunarWerx engineering note</cite></footer>
-      </blockquote>
+      <p class="aside"><b>Nothing is silent.</b> Non-fatal issues come back as warnings; strict mode turns a low-confidence guess into a loud failure.</p>
     </div>
   </section>
 
-  <hr class="divider">
-
-  <!-- ============ NORMALIZATION ============ -->
-  <section class="section split" id="normalize" aria-labelledby="normalize-heading">
-    <div class="container">
-      <div class="split-copy">
-        <p class="eyebrow">// value normalization</p>
+  <section class="section" id="normalize" aria-labelledby="normalize-heading">
+    <div class="container two">
+      <div>
         <h2 id="normalize-heading">Matching the field is only half of it.</h2>
-        <p>The value is cleaned too, so what comes out is ready to store, not ready for more regexes.</p>
-        <ul>
-          <li>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="m5 12 5 5 9-10" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <span><b>Phones</b> to E.164 via libphonenumber, and phone numbers buried inside a free-text field can be extracted on their own.</span>
-          </li>
-          <li>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="m5 12 5 5 9-10" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <span><b>Names</b> title-cased with particle awareness, so <code class="cls">jane van der berg</code> becomes <code class="cls">Jane van der Berg</code>, not <code class="cls">Jane Van Der Berg</code>.</span>
-          </li>
-          <li>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="m5 12 5 5 9-10" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <span><b>Emails</b> lowercased and trimmed. <b>Addresses</b> collapsed and title-cased. <b>Tags</b> coerced to a real list.</span>
-          </li>
-          <li>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="m5 12 5 5 9-10" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <span><b>Your own names too.</b> Per-caller overrides map a vendor's <code class="cls">MMERGE6</code> or <code class="cls">cf_lead_score</code> onto a canonical field without patching the alias table.</span>
-          </li>
+        <p class="lead">The value is cleaned too, so what comes out is ready to store.</p>
+        <ul class="facts">
+          <li><b>Phones</b> to E.164 via libphonenumber, and phone numbers buried inside a free-text field can be extracted on their own.</li>
+          <li><b>Names</b> title-cased with particle awareness, never <code>Jane Van Der Berg</code>.</li>
+          <li><b>Emails</b> lowercased and trimmed. <b>Addresses</b> collapsed and title-cased. <b>Tags</b> coerced to a real list.</li>
+          <li><b>Your own names too.</b> Per-caller overrides map a vendor's <code>MMERGE6</code> or <code>cf_lead_score</code> onto a canonical field without patching the alias table.</li>
         </ul>
       </div>
-
-      <div class="code-window">
-        <div class="code-bar">
-          <span class="term-dot r"></span><span class="term-dot y"></span><span class="term-dot g"></span>
-          <span class="code-filename">why it chose that</span>
-        </div>
-        <pre class="code-body"><code>mapper<span class="tok-punc">.</span><span class="tok-fn">identify</span><span class="tok-punc">(</span><span class="tok-str">"fname"</span><span class="tok-punc">)</span>
-<span class="tok-out">FieldMatch(canonical='first_name',
-           confidence=1.0, strategy='exact')</span>
-
-mapper<span class="tok-punc">.</span><span class="tok-fn">identify</span><span class="tok-punc">(</span><span class="tok-str">"phne"</span><span class="tok-punc">)</span>
-<span class="tok-out">FieldMatch(canonical='phone',
-           confidence=0.70, strategy='fuzzy')</span>
-
-mapper<span class="tok-punc">.</span><span class="tok-fn">identify</span><span class="tok-punc">(</span><span class="tok-str">"Column X"</span><span class="tok-punc">,</span>
-                value<span class="tok-punc">=</span><span class="tok-str">"jane@test.com"</span><span class="tok-punc">)</span>
-<span class="tok-out">FieldMatch(canonical='email',
-           confidence=0.6, strategy='heuristic')</span></code></pre>
+      <div class="turns" role="list" aria-label="Values before and after" data-see>
+        <div role="listitem" style="--i:0"><span class="was">(202) 555-0143</span><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg><span class="now">+12025550143</span></div>
+        <div role="listitem" style="--i:1"><span class="was">jane van der berg</span><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg><span class="now">Jane van der Berg</span></div>
+        <div role="listitem" style="--i:2"><span class="was">Jane@TEST.com</span><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg><span class="now">jane@test.com</span></div>
+        <div role="listitem" style="--i:3"><span class="was">12   harbour  st</span><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg><span class="now">12 Harbour St</span></div>
+        <div role="listitem" style="--i:4"><span class="was">california</span><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg><span class="now">CA</span></div>
+        <div role="listitem" style="--i:5"><span class="was">Deutschland</span><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg><span class="now">DE</span></div>
+        <div role="listitem" style="--i:6"><span class="was">1990/03/04</span><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg><span class="now">1990-03-04</span></div>
       </div>
     </div>
   </section>
 
-  <hr class="divider">
-
-  <!-- ============ AT SCALE ============ -->
   <section class="section" id="scale" aria-labelledby="scale-heading">
     <div class="container">
-      <div class="section-head">
-        <p class="eyebrow">// at scale</p>
-        <h2 id="scale-heading">One contact, or the whole export.</h2>
-        <p>The same mapper handles a single webhook payload and a multi-gigabyte CSV, from a script, a notebook, or a terminal.</p>
-      </div>
+      <h2 id="scale-heading">One contact, or the whole export.</h2>
+      <p class="lead">The same mapper handles a single webhook payload and a multi-gigabyte CSV, from a script, a notebook, or a terminal.</p>
+      <div class="code">
+        <div class="code-tabs" role="group" aria-label="Language">
+          <button type="button" data-lang="py" aria-pressed="true">Python</button>
+          <button type="button" data-lang="ts" aria-pressed="false">TypeScript</button>
+        </div>
+        <div class="code-pair">
+          <pre tabindex="0" data-code="py"><code>from rolodexter import ContactMapper
 
-      <div class="feature-grid three">
-        <div class="card">
-          <div class="card-icon">≫</div>
-          <h3>Batch and streaming</h3>
-          <p>Map a list in one call, or stream a huge CSV or JSONL in constant memory. Preview mode retains nothing.</p>
+mapper = ContactMapper()
+
+result = mapper.map_payload({
+    "fname": "jane",
+    "surname": "doe",
+    "mobile": "+1-650-253-0000",
+    "employer": "Tech Corp",
+    "Column 1": "jane.doe@example.com",
+})</code></pre>
+          <pre tabindex="0" data-code="ts" hidden><code>import { ContactMapper } from "rolodexter";
+
+const mapper = new ContactMapper();
+
+const result = mapper.map_payload({
+  fname: "jane",
+  surname: "doe",
+  mobile: "+1-650-253-0000",
+  employer: "Tech Corp",
+  "Column 1": "jane.doe@example.com",
+});</code></pre>
+          <pre class="result" tabindex="0"><code><span class="tok-com">result.normalized</span>
+
+{
+  "first_name": "Jane",
+  "last_name":  "Doe",
+  "phone":      "+16502530000",
+  "company":    "Tech Corp",
+  "email":      "jane.doe@example.com"
+}</code></pre>
         </div>
-        <div class="card glassy">
-          <div class="card-icon">🐼</div>
-          <h3>DataFrames</h3>
-          <p>Hand it a DataFrame and get canonical columns with normalized values. Unrecognised columns are kept, not dropped.</p>
-        </div>
-        <div class="card">
-          <div class="card-icon">▶</div>
-          <h3>Command line</h3>
-          <p>Map a CSV, JSON or JSONL export from a shell, quarantine bad rows to JSONL, and ask how any header resolved.</p>
-        </div>
-        <div class="card glassy">
-          <div class="card-icon">◇</div>
-          <h3>Compile once</h3>
-          <p>Resolve a source's headers into a mapping profile a single time, then reuse it for every row that follows.</p>
-        </div>
-        <div class="card">
-          <div class="card-icon">🌍</div>
-          <h3>40 languages</h3>
-          <p>Alias tables for 40 languages generate on demand and cache locally, with bounded network behaviour while they build.</p>
-        </div>
-        <div class="card">
-          <div class="card-icon">TS</div>
-          <h3>Python and TypeScript</h3>
-          <p>The Python package is canonical and owns the alias table; the npm package syncs it at build time.</p>
-        </div>
+      </div>
+      <div class="specs">
+        <div><h3>Batch and streaming</h3><p>Map a list in one call, or stream a huge CSV or JSONL in constant memory. Preview mode retains nothing.</p></div>
+        <div><h3>DataFrames</h3><p>Hand it a DataFrame and get canonical columns with normalized values. Unrecognised columns are kept, not dropped.</p></div>
+        <div><h3>Command line</h3><p>Map a CSV, JSON or JSONL export from a shell, quarantine bad rows to JSONL, and ask how any header resolved.</p></div>
+        <div><h3>Compile once</h3><p>Resolve a source's headers into a mapping profile a single time, then reuse it for every row that follows.</p></div>
+        <div><h3>40 languages</h3><p>Alias tables for 40 languages generate on demand and cache locally, with bounded network behaviour while they build.</p></div>
+        <div><h3>Python and TypeScript</h3><p>The Python package is canonical and owns the alias table; the npm package syncs it at build time.</p></div>
       </div>
     </div>
   </section>
 
-  <hr class="divider">
-
-  <!-- ============ CANONICAL FIELDS ============ -->
   <section class="section" aria-labelledby="fields-heading">
     <div class="container">
-      <div class="section-head">
-        <p class="eyebrow">// the schema</p>
-        <h2 id="fields-heading">62 canonical fields, and one honest <code class="cls">unknown</code>.</h2>
-        <p>Exposed as a string enum, so it drops straight into JSON without a conversion step.</p>
-      </div>
-      <div class="fields">
-        <span class="hot">first_name</span><span class="hot">last_name</span><span>full_name</span><span>middle_name</span><span>nickname</span><span>prefix</span><span>suffix</span><span class="hot">email</span><span class="hot">phone</span><span>home_phone</span><span>work_phone</span><span>fax</span><span>whatsapp</span><span>website</span><span class="hot">company</span><span>job_title</span><span>department</span><span>industry</span><span>address_line1</span><span>address_line2</span><span>city</span><span>state</span><span>postal_code</span><span>country</span><span>full_address</span><span>linkedin</span><span>twitter</span><span>facebook</span><span>instagram</span><span>github</span><span>youtube</span><span>tiktok</span><span>discord</span><span>telegram</span><span>lead_status</span><span>lifecycle_stage</span><span>email_opt_out</span><span>tags</span><span>source</span><span>utm_parameters</span><span>score</span><span>owner</span><span>birthday</span><span>age</span><span>created_at</span><span>updated_at</span><span>last_contacted</span><span>revenue</span><span>currency</span><span>message</span><span>subject</span><span>company_size</span><span>notes</span><span>metadata</span><span>gender</span><span>timezone</span><span>language_preference</span><span>referrer_url</span><span>source_id</span><span>source_service</span><span>subscribed</span><span>verified</span><span>unknown</span>
+      <h2 id="fields-heading">62 canonical fields, and an explicit <code>unknown</code>.</h2>
+      <p class="lead">Exposed as a string enum, so it drops straight into JSON without a conversion step.</p>
+      <dl class="numbers">
+        <div><dt>600+</dt><dd>known aliases</dd></div>
+        <div><dt>62</dt><dd>canonical fields</dd></div>
+        <div><dt>40</dt><dd>languages, on demand</dd></div>
+      </dl>
+      <div class="fields" id="fields">
+        <span class="hot">first_name</span> <span class="hot">last_name</span> <span>full_name</span> <span>middle_name</span> <span>nickname</span> <span>prefix</span> <span>suffix</span> <span class="hot">email</span> <span class="hot">phone</span> <span>home_phone</span> <span>work_phone</span> <span>fax</span> <span>whatsapp</span> <span>website</span> <span class="hot">company</span> <span class="hot">job_title</span> <span>department</span> <span>industry</span> <span>address_line1</span> <span>address_line2</span> <span>city</span> <span class="hot">state</span> <span>postal_code</span> <span>country</span> <span>full_address</span> <span>linkedin</span> <span>twitter</span> <span>facebook</span> <span>instagram</span> <span>github</span> <span>youtube</span> <span>tiktok</span> <span>discord</span> <span>telegram</span> <span>lead_status</span> <span>lifecycle_stage</span> <span>email_opt_out</span> <span>tags</span> <span>source</span> <span>utm_parameters</span> <span>score</span> <span>owner</span> <span>birthday</span> <span>age</span> <span>created_at</span> <span>updated_at</span> <span>last_contacted</span> <span>revenue</span> <span>currency</span> <span>message</span> <span>subject</span> <span>company_size</span> <span>notes</span> <span>metadata</span> <span>gender</span> <span>timezone</span> <span>language_preference</span> <span>referrer_url</span> <span>source_id</span> <span>source_service</span> <span>subscribed</span> <span>verified</span> <span>unknown</span>
       </div>
     </div>
   </section>
 
-  <hr class="divider">
-
-  <!-- ============ COMPARE ============ -->
   <section class="section" id="compare" aria-labelledby="compare-heading">
     <div class="container">
-      <div class="section-head">
-        <p class="eyebrow">// how it compares</p>
-        <h2 id="compare-heading">How RoloDexter compares</h2>
-        <p>Where RoloDexter sits next to the tools and workarounds people already reach for on this exact problem.</p>
-      </div>
-
-      <div class="feature-grid three">
-        <div class="card">
-          <div class="card-icon">{ }</div>
-          <h3>Hand-written mapping code</h3>
-          <p>A dict or regex per integration, extended by hand forever, that silently misroutes the next unexpected header.</p>
-        </div>
-        <div class="card glassy">
-          <div class="card-icon">OR</div>
-          <h3>OpenRefine</h3>
-          <p>A free GUI for cleaning one dataset by hand. Not a library, and no maintained cross-CRM alias table.</p>
-        </div>
-        <div class="card">
-          <div class="card-icon">⚡</div>
-          <h3>Zapier / Make field mapping</h3>
-          <p>Hand-mapped fields inside one workflow step. No reusable alias table, no confidence scores, nothing callable from code.</p>
-        </div>
-      </div>
-
-      <div class="mess-wrap compare-wrap">
-        <table class="mess">
+      <h2 id="compare-heading">How RoloDexter compares</h2>
+      <p class="lead">Where RoloDexter sits next to the tools and workarounds people already reach for on this exact problem.</p>
+      <div class="sheet-wrap" tabindex="0" role="region" aria-label="Comparison table">
+        <table class="sheet">
           <thead>
             <tr><th scope="col">Tool</th><th scope="col">Format</th><th scope="col">Shared alias table</th><th scope="col">Confidence scores</th><th scope="col">Value normalization</th></tr>
           </thead>
@@ -914,48 +801,51 @@ mapper<span class="tok-punc">.</span><span class="tok-fn">identify</span><span c
           </tbody>
         </table>
       </div>
+      <div class="others">
+        <div><h3>Hand-written mapping code</h3><p>A dict or regex per integration, extended by hand forever, that silently misroutes the next unexpected header.</p></div>
+        <div><h3>OpenRefine</h3><p>A free GUI for cleaning one dataset by hand. Not a library, and no maintained cross-CRM alias table.</p></div>
+        <div><h3>Zapier / Make field mapping</h3><p>Hand-mapped fields inside one workflow step. No reusable alias table, no confidence scores, nothing callable from code.</p></div>
+      </div>
+      <blockquote class="studio-quote">
+        <p>"Every CRM import starts with the same glue code for firstname and FNAME. RoloDexter keeps one shared alias table across Python and TypeScript and scores every guess."</p>
+        <footer><cite>LunarWerx engineering note</cite></footer>
+      </blockquote>
     </div>
   </section>
 
-  <hr class="divider">
-
-  <!-- ============ FAQ ============ -->
   <section class="section" id="faq" aria-labelledby="faq-heading">
-    <div class="container">
-      <div class="section-head">
-        <p class="eyebrow">// faq</p>
-        <h2 id="faq-heading">Questions people ask</h2>
-      </div>
+    <div class="container faq">
+      <h2 id="faq-heading">Questions people ask</h2>
       <div class="faq-list">
-              <details class="faq-item">
+        <details class="faq-item">
         <summary>Is RoloDexter free to use?</summary>
-        <p class="faq-a">Yes, RoloDexter is free, open-source software released under the MIT license. The Python package installs with <code class="cls">pip install rolodexter</code> and the JavaScript/TypeScript package installs with <code class="cls">npm install rolodexter</code>; both are maintained as one dual-package, MIT-licensed project.</p>
+        <p class="faq-a">Yes, RoloDexter is free, open-source software released under the MIT license. The Python package installs with <code>pip install rolodexter</code> and the JavaScript/TypeScript package installs with <code>npm install rolodexter</code>; both are maintained as one dual-package, MIT-licensed project.</p>
       </details>
-              <details class="faq-item">
+        <details class="faq-item">
         <summary>What does RoloDexter do?</summary>
-        <p class="faq-a">RoloDexter routes messy, inconsistent contact data from any CRM, form, or CSV export to one clean canonical schema. It resolves 600+ known field aliases to 62 canonical fields, like <code class="cls">first_name</code>, <code class="cls">email</code>, and <code class="cls">phone</code>, and returns a confidence score on every match, from exact hits down to heuristic guesses on unnamed columns.</p>
+        <p class="faq-a">RoloDexter routes messy, inconsistent contact data from any CRM, form, or CSV export to one clean canonical schema. It resolves 600+ known field aliases to 62 canonical fields, like <code>first_name</code>, <code>email</code>, and <code>phone</code>, and returns a confidence score on every match, from exact hits down to heuristic guesses on unnamed columns.</p>
       </details>
-              <details class="faq-item">
+        <details class="faq-item">
         <summary>How does RoloDexter figure out what a messy column name means?</summary>
-        <p class="faq-a">Every incoming field is tried against four strategies in order of certainty: an exact lookup against the alias table (confidence 1.0), normalized matching that handles CamelCase and dot.path variants, fuzzy matching that catches typos like <code class="cls">phne_nmbr</code>, and a heuristic pass that detects emails, phones, and URLs by the shape of the value itself.</p>
+        <p class="faq-a">Every incoming field is tried against four strategies in order of certainty: an exact lookup against the alias table (confidence 1.0), normalized matching that handles CamelCase and dot.path variants, fuzzy matching that catches typos like <code>phne_nmbr</code>, and a heuristic pass that detects emails, phones, and URLs by the shape of the value itself.</p>
       </details>
-              <details class="faq-item">
+        <details class="faq-item">
         <summary>Does RoloDexter work with pandas DataFrames?</summary>
-        <p class="faq-a">Yes. Calling <code class="cls">map_dataframe()</code> on a pandas DataFrame renames its columns to the canonical schema and normalizes the values in place, while columns RoloDexter doesn't recognize are kept rather than dropped. The same mapper also handles a single dict payload, a batch of payloads, or a streamed CSV/JSONL export in constant memory.</p>
+        <p class="faq-a">Yes. Calling <code>map_dataframe()</code> on a pandas DataFrame renames its columns to the canonical schema and normalizes the values in place, while columns RoloDexter doesn't recognize are kept rather than dropped. The same mapper also handles a single dict payload, a batch of payloads, or a streamed CSV/JSONL export in constant memory.</p>
       </details>
-              <details class="faq-item">
+        <details class="faq-item">
         <summary>Does RoloDexter support languages other than English?</summary>
         <p class="faq-a">Yes. English ships by default, and alias tables for 40 languages, including Spanish, French, German, and Japanese, generate on demand and cache locally, so runtime loading is cache-only and never translates on the fly. Network behavior during generation is bounded with configurable timeouts, retries, and worker counts.</p>
       </details>
-              <details class="faq-item">
+        <details class="faq-item">
         <summary>Does RoloDexter fail silently on bad data?</summary>
         <p class="faq-a">No, non-fatal issues, like a phone number that can't be normalized to E.164, come back as warnings on the result instead of disappearing silently. Enabling strict mode turns any low-confidence match or unparseable value into a loud failure instead of a quietly wrong row, and each warning carries a category for grouping instead of matching message text.</p>
       </details>
-              <details class="faq-item">
+        <details class="faq-item">
         <summary>Does RoloDexter work offline?</summary>
-        <p class="faq-a">Yes, matching and normalization for the default English alias table run entirely locally, with no network calls. Only generating alias caches for the other 40 supported languages needs a one-time network fetch, via the optional <code class="cls">i18n-generate</code> extra; once cached, those load and match offline too.</p>
+        <p class="faq-a">Yes, matching and normalization for the default English alias table run entirely locally, with no network calls. Only generating alias caches for the other 40 supported languages needs a one-time network fetch, via the optional <code>i18n-generate</code> extra; once cached, those load and match offline too.</p>
       </details>
-              <details class="faq-item">
+        <details class="faq-item">
         <summary>How is RoloDexter different from a no-code tool like Zapier?</summary>
         <p class="faq-a">Zapier and Make let you map one app's fields to another by hand, inside a single workflow step. RoloDexter is a library: call it from Python or TypeScript to resolve any header automatically against 600+ known aliases, with a confidence score on every match, no per-workflow mapping UI required.</p>
       </details>
@@ -963,20 +853,16 @@ mapper<span class="tok-punc">.</span><span class="tok-fn">identify</span><span c
     </div>
   </section>
 
-  <!-- ============ FINAL CTA ============ -->
-  <section class="cta-final container">
-    <p class="eyebrow" style="justify-content:center;">// pick your ecosystem</p>
-    <h2>Stop writing the same field map again.</h2>
-    <p>Install it, hand it the payload nobody wants to look at, and read what comes back.</p>
-    <div class="hero-actions">
-      <a class="btn btn-primary" href="https://pypi.org/project/rolodexter/">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v13m0 0-4.5-4.5M12 16l4.5-4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 19.5h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-        pip install rolodexter
-      </a>
-      <a class="btn btn-ghost" href="https://www.npmjs.com/package/rolodexter">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v13m0 0-4.5-4.5M12 16l4.5-4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 19.5h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-        npm install rolodexter
-      </a>
+  <section class="close" aria-labelledby="close-heading">
+    <div class="container close-in">
+      <div class="close-copy">
+        <h2 id="close-heading">Stop writing the same field map again.</h2>
+        <p>Install it, hand it a payload, and read what comes back.</p>
+        <div class="actions">
+          <a class="btn" href="https://pypi.org/project/rolodexter/">pip install rolodexter</a>
+          <a class="quiet" href="https://www.npmjs.com/package/rolodexter">npm install rolodexter</a>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -1007,14 +893,333 @@ mapper<span class="tok-punc">.</span><span class="tok-fn">identify</span><span c
       <span class="footer-fleet-label">More from LunarWerx</span>
       <ul class="footer-links">
         <li><a href="https://repoyeti.com">RepoYeti</a></li>
-        <li><a href="https://agenthydra.lunarwerx.com">AgentHydra</a></li>
         <li><a href="https://sagethumbs.lunarwerx.com">SageThumbs</a></li>
         <li><a href="https://quickdictate.lunarwerx.com">QuickDictate</a></li>
       </ul>
     </div>
-    <p class="footer-meta">Free, open-source software. Not affiliated with any CRM or email platform named above. Last updated: <time datetime="2026-12-19">2026-12-19</time> · v3.0.1.</p>
+    <p class="footer-meta">Free, open-source software. Not affiliated with any CRM or email platform named above. Last updated: <time datetime="2026-12-21">2026-12-21</time> · v3.0.1.</p>
   </div>
 </footer>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var still = matchMedia('(prefers-reduced-motion: reduce)');
+  var MAX_COLS = 14, MAX_ROWS = 2000, SHOWN = 3, MAX_TEXT = 2000000;
+  var SETS = {
+    messy: { heads: ['FNAME', 'surname', 'Column 3', 'mobilephone', 'Job Titel', 'Organization 1 - Name', 'Billing State'], rows: [
+      ['jane', 'van der berg', 'JANE@Example.com', '(202) 555-0143', 'CTO', 'Tech Corp', 'california'],
+      ['MARCUS', "o'neil", 'marcus@example.org ', '212.555.0178', 'Head of Sales', 'Blue Harbor', 'New York'],
+      ['priya', 'NAIR', 'Priya.Nair@example.net', '+44 20 7946 0958', 'Designer', 'Kite & Co', 'tx']] },
+    google: { heads: ['Given Name', 'Family Name', 'E-mail 1 - Value', 'Phone 1 - Value', 'Organization 1 - Name', 'Birthday', 'Labels'], rows: [
+      ['jane', 'van der berg', 'JANE@Example.com', '(202) 555-0143', 'Tech Corp', '1990/03/04', 'vip, beta'],
+      ['MARCUS', "o'neil", 'marcus@example.org ', '212.555.0178', 'Blue Harbor', '1984/11/21', 'newsletter'],
+      ['priya', 'NAIR', 'Priya.Nair@example.net', '+44 20 7946 0958', 'Kite & Co', '1992/07/09', 'beta, partner']] },
+    typos: { heads: ['Frist Name', 'Lst Name', 'Emial', 'phne_nmbr', 'Comapny', 'Contry', 'Shoe size'], rows: [
+      ['jane', 'van der berg', 'JANE@Example.com', '(202) 555-0143', 'Tech Corp', 'Germany', '39'],
+      ['MARCUS', "o'neil", 'marcus@example.org ', '212.555.0178', 'Blue Harbor', 'France', '44'],
+      ['priya', 'NAIR', 'Priya.Nair@example.net', '+44 20 7946 0958', 'Kite & Co', 'Japan', '37']] },
+    none: { heads: ['Column A', 'Column B', 'Column C', 'Column D', 'Column E'], rows: [
+      ['JANE@Example.com', '(202) 555-0143', 'https://kite.example.com', 'https://linkedin.com/in/jane-example', '94107-1234'],
+      ['marcus@example.org ', '212.555.0178', 'https://harbor.example.com', 'https://linkedin.com/in/marcus-example', '10001-0042'],
+      ['Priya.Nair@example.net', '+44 20 7946 0958', 'https://tech.example.com', 'https://linkedin.com/in/priya-example', '73301-0001']] }
+  };
+  var HOW = { exact: 'Exact', normalized: 'Normalized', fuzzy: 'Fuzzy guess', heuristic: 'From values' };
+  var rack = $('rack'), score = $('score'), note = $('note'), flip = $('flip'), copy = $('copy'), paste = $('paste'), result = $('result');
+  var data = null, cols = [], showMess = false, notes = [];
+
+  /* ---------- The product's own matcher ---------- */
+  var ready = null;
+  function engine() {
+    if (!ready) ready = new Promise(function (ok, no) {
+      var s = document.createElement('script');
+      s.src = 'assets/rolodexter-demo.js';
+      s.onload = function () { ok(new self.RoloDexter.ContactMapper()); };
+      s.onerror = function () { ready = null; no(new Error('load')); };
+      document.head.appendChild(s);
+    });
+    return ready;
+  }
+  function failed() {
+    score.textContent = 'The matcher did not load';
+    note.textContent = 'Check your connection, then pick a set again.';
+  }
+  var conf = function (n) { return n === 1 ? '1.0' : String(n); };
+  var plain = function (v) { return Array.isArray(v) ? v.join(', ') : v && typeof v === 'object' ? JSON.stringify(v) : String(v == null ? '' : v); };
+
+  function match(mapper, head, i) {
+    var raws = data.rows.map(function (r) { return r[i] == null ? '' : String(r[i]); });
+    var first = raws.find(function (v) { return v.trim(); }) || null;
+    var hit = mapper.identify(head, { value: first, default_region: 'US' });
+    var known = hit.canonical !== 'unknown', warned = 0;
+    var cells = raws.map(function (raw) {
+      if (!known || !raw.trim()) return { text: raw.trim(), warn: '' };
+      var one = {}; one[hit.canonical] = raw;
+      var out = mapper.map_payload(one, { default_region: 'US' });
+      var w = Array.from(out.warnings || []).map(String).join(' ');
+      if (w) warned++;
+      return { text: plain(out.normalized[hit.canonical]), warn: w };
+    });
+    return { head: head, raws: raws, field: hit.canonical, known: known, how: hit.strategy, conf: hit.confidence, cells: cells, warned: warned };
+  }
+
+  /* ---------- Cards ---------- */
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function face(cls, title, how, cells) {
+    var f = el('div', 'face ' + cls), ul = el('div', 'cells');
+    f.append(el('b', '', title), el('span', 'how', how), ul);
+    cells.slice(0, SHOWN).forEach(function (c) {
+      var li = el('span', c.warn ? 'warn' : '', c.text);
+      if (c.warn || c.text.length > 15) li.title = c.warn || c.text;
+      ul.append(li);
+    });
+    return f;
+  }
+  function fill(card, c) {
+    var messy = face('messy', 'raw', 'As it arrived', c.raws.map(function (t) { return { text: t }; }));
+    messy.setAttribute('aria-hidden', 'true');
+    card.replaceChildren(messy, face('clean', c.known ? c.field : 'unknown', c.known ? HOW[c.how] + ', ' + conf(c.conf) : 'Kept as is', c.cells));
+    card.parentNode.classList.toggle('none', !c.known);
+  }
+  function draw() {
+    rack.replaceChildren.apply(rack, cols.map(function (c, i) {
+      var strip = el('div', 'strip'), tag = el('label', 'tag'), input = el('input'), card = el('div', 'card');
+      input.setAttribute('value', c.head);
+      input.setAttribute('aria-label', 'Column ' + (i + 1) + ' name');
+      input.setAttribute('data-col', i);
+      input.maxLength = 80; input.spellcheck = false; input.autocomplete = 'off';
+      tag.append(input); strip.append(tag, card);
+      fill(card, c);
+      return strip;
+    }));
+    rack.classList.toggle('many', cols.length > 7);
+  }
+  function tally() {
+    var n = function (test) { return cols.filter(test).length; };
+    var got = n(function (c) { return c.known; });
+    var sure = n(function (c) { return c.how === 'exact' || c.how === 'normalized'; });
+    var guess = n(function (c) { return c.how === 'fuzzy'; });
+    var read = n(function (c) { return c.how === 'heuristic'; });
+    var warned = cols.reduce(function (a, c) { return a + c.warned; }, 0);
+    score.textContent = got + ' of ' + cols.length + (cols.length === 1 ? ' column' : ' columns') + ' matched';
+    var parts = [];
+    if (sure) parts.push(sure + ' by name');
+    if (guess) parts.push(guess + (guess === 1 ? ' typo guessed' : ' typos guessed'));
+    if (read) parts.push(read + ' read from the values');
+    if (cols.length - got) parts.push((cols.length - got) + ' left as is');
+    var text = parts.join(', ') + '.';
+    if (warned) text += ' ' + warned + (warned === 1 ? ' value' : ' values') + ' flagged with a warning.';
+    text += notes.length ? ' ' + notes.join(' ') : ' Edit any column name to test it.';
+    note.textContent = text;
+    copy.disabled = !cols.length;
+    var used = {};
+    cols.forEach(function (c) { used[c.field] = 1; });
+    document.querySelectorAll('#fields span').forEach(function (s) { s.classList.toggle('hot', !!used[s.textContent]); });
+  }
+
+  /* A card turns over: original side away, matched side up. */
+  function turn(list, delay) {
+    rack.classList.remove('back');
+    if (still.matches) return;
+    list.forEach(function (strip, i) {
+      var card = strip.querySelector('.card');
+      card.getAnimations().forEach(function (a) { a.cancel(); });
+      strip.classList.add('spin');
+      var a = card.animate([{ transform: 'rotateX(0deg)' }, { transform: 'rotateX(-180deg)' }], { duration: 620, delay: (delay || 0) + i * 95, easing: 'cubic-bezier(.45,.05,.2,1)', fill: 'both' });
+      a.onfinish = function () { strip.classList.remove('spin'); a.cancel(); };
+      a.oncancel = function () { strip.classList.remove('spin'); };
+    });
+  }
+  function mess(on) {
+    showMess = on;
+    flip.textContent = on ? 'Show cleaned' : 'Show original';
+    flip.setAttribute('aria-pressed', on);
+    if (on) {
+      rack.querySelectorAll('.card').forEach(function (c) { c.getAnimations().forEach(function (a) { a.cancel(); }); });
+      rack.classList.add('back');
+    } else turn(Array.from(rack.children));
+  }
+  flip.addEventListener('click', function () { mess(!showMess); });
+
+  var run = 0;
+  function show(set, extra) {
+    var mine = ++run;
+    notes = extra || [];
+    return engine().then(function (m) {
+      if (mine !== run) return;
+      data = set;
+      cols = set.heads.map(function (h, i) { return match(m, h, i); });
+      draw(); tally();
+      showMess = false; flip.textContent = 'Show original'; flip.setAttribute('aria-pressed', false);
+      result.hidden = false;
+      turn(Array.from(rack.children), 350);
+    }, failed);
+  }
+
+  /* Edit a column name: only that card is matched again. */
+  rack.addEventListener('input', function (e) {
+    var i = +e.target.dataset.col, value = e.target.value;
+    engine().then(function (m) {
+      if (e.target.value !== value || !cols[i] || !e.target.isConnected) return;
+      var was = cols[i].field + cols[i].how;
+      cols[i] = match(m, value, i);
+      var strip = rack.children[i];
+      fill(strip.querySelector('.card'), cols[i]);
+      tally();
+      if (was !== cols[i].field + cols[i].how && !showMess) turn([strip]);
+    }, failed);
+  });
+
+  /* ---------- Your own rows ---------- */
+  function parse(text) {
+    text = text.replace(/^\ufeff/, '');
+    var line = text.slice(0, (text + '\n').search(/[\r\n]/)), sep = ',', best = 0;
+    ['\t', ',', ';', '|'].forEach(function (s) { var n = line.split(s).length; if (n > best) { best = n; sep = s; } });
+    var rows = [], row = [], cell = '', quoted = false;
+    for (var i = 0; i < text.length && rows.length <= MAX_ROWS; i++) {
+      var ch = text[i];
+      if (quoted) {
+        if (ch !== '"') cell += ch;
+        else if (text[i + 1] === '"') { cell += '"'; i++; }
+        else quoted = false;
+      } else if (ch === '"' && !cell.trim()) { quoted = true; cell = ''; }
+      else if (ch === sep) { row.push(cell); cell = ''; }
+      else if (ch === '\n' || ch === '\r') {
+        if (ch === '\r' && text[i + 1] === '\n') i++;
+        row.push(cell); cell = '';
+        if (row.some(function (c) { return c.trim(); })) rows.push(row);
+        row = [];
+      } else cell += ch;
+    }
+    row.push(cell);
+    if (rows.length <= MAX_ROWS && row.some(function (c) { return c.trim(); })) rows.push(row);
+    return { rows: rows, more: i < text.length };
+  }
+  function own(text) {
+    var got = parse(text.slice(0, MAX_TEXT)), rows = got.rows, extra = [];
+    if (!rows.length) {
+      run++; result.hidden = false; rack.replaceChildren(); cols = [];
+      score.textContent = 'Nothing to match yet'; note.textContent = 'Paste a header line and a row or two.'; copy.disabled = true;
+      return;
+    }
+    var wide = rows.reduce(function (a, r) { return Math.max(a, r.length); }, 0);
+    var heads = rows[0].map(function (h) { return h.trim().slice(0, 80); });
+    /* A first line that already holds an address or a number is data, not names. */
+    if (heads.some(function (h) { return /\S@\S+\.\S|^\+?[\d\s().-]{7,}$|^https?:/.test(h); })) {
+      heads = []; extra.push('The first line held values, so the columns were numbered.');
+    } else rows = rows.slice(1);
+    for (var i = 0; i < wide; i++) if (!heads[i]) heads[i] = 'Column ' + (i + 1);
+    if (wide > MAX_COLS) extra.push('Showing the first ' + MAX_COLS + ' columns.');
+    if (got.more || text.length > MAX_TEXT) extra.push('Read the first ' + MAX_ROWS.toLocaleString('en-US') + ' rows.');
+    show({ heads: heads.slice(0, MAX_COLS), rows: rows.slice(0, MAX_ROWS) }, extra);
+  }
+  function read(file) {
+    if (!file) return;
+    pick('own');
+    if (/\.(xlsx?|numbers|ods|pdf|zip)$/i.test(file.name)) {
+      result.hidden = false; rack.replaceChildren(); cols = []; copy.disabled = true;
+      score.textContent = 'That is not a CSV'; note.textContent = 'Save the sheet as CSV first, then drop it here.';
+      return;
+    }
+    file.slice(0, MAX_TEXT + 1).text().then(function (t) { $('rows').value = t.slice(0, 20000); own(t); });
+  }
+  paste.addEventListener('submit', function (e) { e.preventDefault(); own($('rows').value); });
+  $('rows').addEventListener('paste', function () { setTimeout(function () { own($('rows').value); }, 0); });
+  $('file').addEventListener('change', function () { read(this.files[0]); this.value = ''; });
+  var desk = $('desk');
+  ['dragenter', 'dragover'].forEach(function (t) { desk.addEventListener(t, function (e) { if (Array.from(e.dataTransfer.types).indexOf('Files') > -1) { e.preventDefault(); desk.classList.add('over'); } }); });
+  desk.addEventListener('dragleave', function (e) { if (!desk.contains(e.relatedTarget)) desk.classList.remove('over'); });
+  desk.addEventListener('drop', function (e) { desk.classList.remove('over'); if (e.dataTransfer.files.length) { e.preventDefault(); read(e.dataTransfer.files[0]); } });
+
+  function pick(name) {
+    document.querySelectorAll('.tabs button').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.set === name); });
+    paste.hidden = name !== 'own';
+  }
+  document.querySelector('.tabs').addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (!b) return;
+    pick(b.dataset.set);
+    if (b.dataset.set === 'own') {
+      engine().catch(function () {});
+      run++; result.hidden = true; $('rows').focus({ preventScroll: true });
+      if ($('rows').value.trim()) own($('rows').value);
+    } else show(SETS[b.dataset.set]);
+  });
+
+  /* ---------- Copy ---------- */
+  function csv() {
+    var names = [], at = Object.create(null);
+    var key = function (c) { return c.known ? c.field : c.head.trim() || 'Column ' + (cols.indexOf(c) + 1); };
+    cols.forEach(function (c) { var k = key(c); if (!(k in at)) { at[k] = names.length; names.push(k); } });
+    var q = function (v) { return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    var lines = [names.map(q).join(',')];
+    for (var r = 0; r < data.rows.length; r++) {
+      var out = names.map(function () { return []; });
+      cols.forEach(function (c) { var v = c.cells[r].text; if (v) out[at[key(c)]].push(v); });
+      lines.push(out.map(function (v) { return q(v.join('; ')); }).join(','));
+    }
+    return lines.join('\n') + '\n';
+  }
+  function say(b, text, back) { b.textContent = text; clearTimeout(b.t); b.t = setTimeout(function () { b.textContent = back; }, 1800); }
+  copy.addEventListener('click', function () {
+    (cols.length ? Promise.resolve() : show(SETS.messy)).then(function () { return navigator.clipboard.writeText(csv()); })
+      .then(function () { say(copy, 'Copied', 'Copy clean CSV'); }, function () { say(copy, 'Copy was blocked', 'Copy clean CSV'); });
+  });
+
+  /* ---------- One name, four tries ---------- */
+  var nameIn = $('name'), valueIn = $('value'), steps = Array.from($('steps').children);
+  function trace() {
+    engine().then(function (m) {
+      var name = nameIn.value.trim(), hit = false;
+      m.trace_header(name, { value: valueIn.value.trim() || null, default_region: 'US' }).forEach(function (s, i) {
+        if (!steps[i]) return;
+        var state = hit || !name && !valueIn.value.trim() ? 'rest' : s.canonical ? 'hit' : 'miss';
+        steps[i].className = state;
+        steps[i].querySelector('output').textContent = state === 'hit' ? s.canonical + ', ' + conf(s.confidence) : state === 'miss' ? 'no match' : hit ? 'not needed' : 'waiting';
+        if (state === 'hit') hit = true;
+      });
+    }, function () {});
+  }
+  nameIn.addEventListener('input', trace); valueIn.addEventListener('input', trace);
+  document.querySelector('.chips').addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (b) { nameIn.value = b.dataset.name; valueIn.value = b.dataset.value || ''; trace(); }
+  });
+
+  document.querySelector('.code-tabs').addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (!b) return;
+    document.querySelectorAll('[data-lang]').forEach(function (x) { x.setAttribute('aria-pressed', x === b); });
+    document.querySelectorAll('[data-code]').forEach(function (x) { x.hidden = x.dataset.code !== b.dataset.lang; });
+  });
+
+  /* ---------- Start ---------- */
+  document.documentElement.classList.add('js');
+  if ('IntersectionObserver' in window) {
+    var io = new IntersectionObserver(function (es) { es.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add('seen'); io.unobserve(e.target); } }); }, { threshold: .3 });
+    document.querySelectorAll('[data-see]').forEach(function (n) { io.observe(n); });
+  } else document.querySelectorAll('[data-see]').forEach(function (n) { n.classList.add('seen'); });
+  /* The first set is already in the page, matched by the same code at build time. */
+  if (rack.classList.contains('back')) turn(Array.from(rack.children), 750);
+  function wake() {
+    engine().then(function (m) {
+      if (data || run) return;
+      data = SETS.messy;
+      cols = data.heads.map(function (h, i) { return match(m, rack.querySelector('[data-col="' + i + '"]') ? rack.querySelector('[data-col="' + i + '"]').value : h, i); });
+      if (!rack.children.length || cols.some(function (c, i) { return c.head !== data.heads[i]; })) draw();
+      tally();
+    }, function () {});
+  }
+  function soon() { 'requestIdleCallback' in window ? requestIdleCallback(wake, { timeout: 2500 }) : setTimeout(wake, 600); }
+  if (document.readyState === 'complete') soon(); else addEventListener('load', soon);
+}());
+</script>
 
 <!-- LunarWerx Discord badge. Self-contained: no external request, no build step,
      nothing borrowed from the host page's CSS. Everything is namespaced `lwdc-`.

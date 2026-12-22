@@ -617,5 +617,5 @@ MIT, see [LICENSE](LICENSE).
 ---
 
 Made by [LunarWerx Studios](https://lunarwerx.com), the team also behind
-[RepoYeti](https://repoyeti.com), [AgentHydra](https://agenthydra.lunarwerx.com),
+[RepoYeti](https://repoyeti.com)
 and [SageThumbs](https://sagethumbs.lunarwerx.com).
