@@ -1,59 +1,22 @@
-<div align="center">
+<a href="https://rolodexter.lunarwerx.com/"><img src="https://raw.githubusercontent.com/LunarWerxs/RoloDexter/main/docs/assets/readme.webp" alt="RoloDexter: messy contact fields, one clean schema. FNAME becomes first_name" width="100%"></a>
 
-<img src="https://res.cloudinary.com/dicsgc72e/image/upload/v1772425436/ezgif-42b0a21d2af73c08_iwq3aa.gif" alt="RoloDexter" width="600" />
+# RoloDexter
 
-**The universal contact field mapper.**
+A contact field mapper that turns messy columns like `FNAME`, `surname` and `Column A` into one clean set of fields. For Python, JavaScript and the command line.
 
-Route messy, inconsistent contact data from *any* source to a clean, canonical schema.
+**[Website](https://rolodexter.lunarwerx.com/)** · [PyPI](https://pypi.org/project/rolodexter/) · [npm](https://www.npmjs.com/package/rolodexter) · [FAQ](#faq)
 
-[**Website**](https://rolodexter.lunarwerx.com/) · [PyPI](https://pypi.org/project/rolodexter/) · [npm](https://www.npmjs.com/package/rolodexter)
+[![Stars](https://img.shields.io/github/stars/LunarWerxs/RoloDexter?color=f6b02e)](https://github.com/LunarWerxs/RoloDexter/stargazers) [![Discord](https://img.shields.io/badge/Discord-join_the_community-5865F2?logo=discord&logoColor=white)](https://discord.gg/PsWpeNUzhk)
 
-[![Website](https://img.shields.io/badge/website-rolodexter.lunarwerx.com-2e7df6)](https://rolodexter.lunarwerx.com/)
-[![CI](https://img.shields.io/github/actions/workflow/status/LunarWerxs/RoloDexter/ci.yml?label=CI)](https://github.com/LunarWerxs/RoloDexter/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/rolodexter)](https://pypi.org/project/rolodexter/)
-[![npm](https://img.shields.io/npm/v/rolodexter)](https://www.npmjs.com/package/rolodexter)
-[![Python](https://img.shields.io/pypi/pyversions/rolodexter)](https://pypi.org/project/rolodexter/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Discord](https://img.shields.io/badge/Discord-join_the_community-5865F2?logo=discord&logoColor=white)](https://discord.gg/PsWpeNUzhk)
+## TL;DR
 
-</div>
-
----
-
-RoloDexter is an open-source Python and TypeScript library that maps messy,
-inconsistent contact field names, like HubSpot's `firstname` or a CSV's
-`Column A`, onto one canonical schema of 62 fields. It resolves each header
-through a four-layer pipeline, exact, normalized, fuzzy, heuristic, scores
-every match's confidence, and normalizes the matched values so the output is
-ready to store.
-
-## Packages In This Repository
-
-RoloDexter is maintained as a dual-package repository:
-
-| Ecosystem | Package | Source | Package metadata | Publish target |
-| --------- | ------- | ------ | ---------------- | -------------- |
-| Python | `rolodexter` | [`src/rolodexter`](src/rolodexter) | [`pyproject.toml`](pyproject.toml) | [PyPI](https://pypi.org/project/rolodexter/) |
-| JavaScript / TypeScript | `rolodexter` | [`packages/js/src`](packages/js/src) | [`packages/js/package.json`](packages/js/package.json) | [npm](https://www.npmjs.com/package/rolodexter) |
-
-The Python package remains the canonical implementation and owns the two
-shared data files: the `patterns.json` alias table and `tables.json`, which
-holds the confidence values, header prefixes and hints, social URL patterns,
-country and state tables, casing word lists and the 40-language table. The NPM
-package lives under `packages/js`, syncs both files during build, and has its
-own README, TypeScript sources, tests and package metadata.
-
-## The Problem
-
-Every CRM, email platform, and CSV export uses different field names for the same data:
-
-| Service    | First Name   | Phone             | Company                 |
-| ---------- | ------------ | ----------------- | ----------------------- |
-| HubSpot    | `firstname`  | `mobilephone`     | `company`               |
-| Salesforce | `FirstName`  | `MobilePhone`     | `Company`               |
-| Mailchimp  | `FNAME`      | `PHONE`           | `COMPANY`               |
-| Google CSV | `Given Name` | `Phone 1 - Value` | `Organization 1 - Name` |
-| Random CSV | `Column A`   | `Column B`        | `Column C`              |
+- **Knows the usual names.** HubSpot, Salesforce, Mailchimp and CSV headers all land on the same 62 fields.
+- **Reads the values too.** A column called `Column A` full of emails becomes `email`.
+- **Tells you how sure it is.** Every match has a score.
+- **Cleans as it goes:** names, phone numbers, emails, addresses.
+- **Shows what you would lose** before you import anything.
+- **40 languages**, when you need them.
+- **MIT licensed**, for Python and TypeScript.
 
 ## The Solution
 
@@ -115,7 +78,22 @@ npm install
 npm test
 ```
 
+## The Problem
+
+Every CRM, email platform, and CSV export uses different field names for the same data:
+
+| Service    | First Name   | Phone             | Company                 |
+| ---------- | ------------ | ----------------- | ----------------------- |
+| HubSpot    | `firstname`  | `mobilephone`     | `company`               |
+| Salesforce | `FirstName`  | `MobilePhone`     | `Company`               |
+| Mailchimp  | `FNAME`      | `PHONE`           | `COMPANY`               |
+| Google CSV | `Given Name` | `Phone 1 - Value` | `Organization 1 - Name` |
+| Random CSV | `Column A`   | `Column B`        | `Column C`              |
+
 ## Features
+
+<details>
+<summary>Every feature, with code</summary>
 
 ### 🔎 Pre-Flight Profiling: "What Will I Lose?"
 
@@ -377,7 +355,12 @@ result = mapper.map_payload(
 # Accesses "contact.fname" and "contact.lname"
 ```
 
+</details>
+
 ## API Reference
+
+<details>
+<summary>Every class and option</summary>
 
 ### `ContactMapper`
 
@@ -499,6 +482,29 @@ must be an object whose values are lists of non-empty aliases; malformed files
 raise `PatternLoadError` with the failing section instead of partially building
 an index.
 
+</details>
+
+## Packages In This Repository
+
+<details>
+<summary>Where each package lives</summary>
+
+RoloDexter is maintained as a dual-package repository:
+
+| Ecosystem | Package | Source | Package metadata | Publish target |
+| --------- | ------- | ------ | ---------------- | -------------- |
+| Python | `rolodexter` | [`src/rolodexter`](src/rolodexter) | [`pyproject.toml`](pyproject.toml) | [PyPI](https://pypi.org/project/rolodexter/) |
+| JavaScript / TypeScript | `rolodexter` | [`packages/js/src`](packages/js/src) | [`packages/js/package.json`](packages/js/package.json) | [npm](https://www.npmjs.com/package/rolodexter) |
+
+The Python package remains the canonical implementation and owns the two
+shared data files: the `patterns.json` alias table and `tables.json`, which
+holds the confidence values, header prefixes and hints, social URL patterns,
+country and state tables, casing word lists and the 40-language table. The NPM
+package lives under `packages/js`, syncs both files during build, and has its
+own README, TypeScript sources, tests and package metadata.
+
+</details>
+
 ## Repository Layout
 
 ```text
@@ -514,6 +520,9 @@ rolodexter/
 
 ## Python Package Architecture
 
+<details>
+<summary>How the code is laid out</summary>
+
 ```
 src/rolodexter/
 ├── __init__.py      # Public API
@@ -525,7 +534,12 @@ src/rolodexter/
 └── tables.json      # Shared data tables both packages read (confidence, geo, word lists)
 ```
 
+</details>
+
 ## Contributing
+
+<details>
+<summary>How to help</summary>
 
 ```bash
 git clone https://github.com/LunarWerxs/RoloDexter.git
@@ -552,7 +566,12 @@ The Python goldens are rendered with the Python version CI pins (3.14):
 versions, so run the snapshot (and `npm pack`, whose `prepack` runs it) on
 3.14, or pass `--lang js` to check only the Node half.
 
+</details>
+
 ## FAQ
+
+<details>
+<summary>Questions and answers</summary>
 
 **Is RoloDexter free?**
 Yes. RoloDexter is MIT-licensed and free to use in commercial and open-source
@@ -609,6 +628,22 @@ Python or Node process; RoloDexter makes no network calls and has no server
 component. The only exception is the optional, explicitly-invoked i18n
 alias generator, which sends field names, not your contact data, to Google
 Translate to build a local language cache.
+
+</details>
+
+## What RoloDexter is
+
+<details>
+<summary>The longer description</summary>
+
+RoloDexter is an open-source Python and TypeScript library that maps messy,
+inconsistent contact field names, like HubSpot's `firstname` or a CSV's
+`Column A`, onto one canonical schema of 62 fields. It resolves each header
+through a four-layer pipeline, exact, normalized, fuzzy, heuristic, scores
+every match's confidence, and normalizes the matched values so the output is
+ready to store. RoloDexter is made by [LunarWerx Studios](https://lunarwerx.com), an independent software studio.
+
+</details>
 
 ## License
 
