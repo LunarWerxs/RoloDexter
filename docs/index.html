@@ -297,7 +297,8 @@
     #steps .hit { background: var(--mark); }
     .fields { columns: 2; }
   }
-  @media (max-width: 370px) { .nav-cta { padding: 5px 9px; font-size: .88rem; } .brand { font-size: 1.05rem; gap: 5px; } .fields { font-size: .76rem; column-gap: 12px; } }
+  @media (max-width: 500px) { .nav-cta { display: none; } .lw-chrome { margin-left: auto; } }
+  @media (max-width: 370px) { .nav-cta { padding: 5px 9px; font-size: .88rem; } .brand { font-size: 1.05rem; gap: 5px; } .brand img { width: 28px; height: 28px; } .fields { font-size: .76rem; column-gap: 12px; } }
   @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }
     *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -563,6 +564,7 @@ a.lw-parent:hover .lw-tip,a.lw-parent:focus-visible .lw-tip{opacity:1;visibility
       <li><a href="https://github.com/LunarWerxs/RoloDexter">GitHub</a></li>
     </ul>
     <a class="nav-cta" href="https://pypi.org/project/rolodexter/">Get it on PyPI</a>
+    <span class="lw-chrome" style="display:inline-flex;align-items:center;gap:2px;flex-shrink:0"><lunarwerx-apps current="rolodexter"></lunarwerx-apps><lunarwerx-signin></lunarwerx-signin></span>
   </nav>
 </header>
 
@@ -1566,5 +1568,6 @@ tomas,reyes,tomas@example.com,ask reception,Buyer,Fernway Ltd,ohio,42
 })();
 </script>
 <!-- /LunarWerx Discord badge -->
+<script defer src="https://lunarwerx.com/launcher.js"></script>
 </body>
 </html>
