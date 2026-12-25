@@ -2,9 +2,10 @@
 // Extracted verbatim from index.ts, which re-exports every public name here.
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { discardTemp, replaceWithTemp, tempPathFor } from "./_files.js";
 import { SUPPORTED_LANGUAGES, loadCachedLanguage, userI18nCacheDir } from "./_i18n_cache.js";
 import type { AsyncTranslateFunction, GenerateLanguageAsyncOptions, GenerateLanguageOptions, InternalGenerateLanguageOptions, LanguageData, PatternData, TranslateFunction } from "./_models.js";
 import { assertPythonOptionsKeys, isPlainObject, pyRepr, pythonMissingRequiredArg, pythonPositionalTypeError, pythonRangePositionalTypeError, valueError } from "./_pycompat.js";
@@ -219,16 +220,12 @@ function writeLanguageCache(langData: LanguageData, cacheDir?: string): string {
     throw new Error("language cache data must include language_code");
   }
   const path = join(targetDir, `${langCode}.json`);
-  const temp = join(targetDir, `.${langCode}.${process.pid}.${Date.now()}.tmp`);
+  const temp = tempPathFor(path);
   try {
     writeFileSync(temp, `${JSON.stringify(langData, null, 2)}\n`, "utf8");
-    renameSync(temp, path);
+    replaceWithTemp(temp, path);
   } catch (error) {
-    try {
-      unlinkSync(temp);
-    } catch {
-      // Best effort cleanup.
-    }
+    discardTemp(temp);
     throw error;
   }
   return path;
@@ -380,13 +377,13 @@ function generateLanguageDataSync(langCode: string, options: InternalGenerateLan
 }
 
 // The module the helper process imports must be the one that really exports
-// generateLanguageAsync (H7): this file's own address under ESM. The esbuild
-// CommonJS bundles are single files whose import.meta is empty, so
-// build-cjs.mjs also builds this module as a bundle of its own and defines
-// __ROLODEXTER_CJS_GENERATOR__ as that bundle's file name, a sibling of
-// whichever bundle is running.
+// generateLanguageAsync (H7): this file's own address under ESM. In the
+// CommonJS build the whole package is one shared bundle, which import() would
+// see only as a default export, so build-cjs.mjs also writes a thin file for
+// this module and defines __ROLODEXTER_CJS_GENERATOR__ as its name, a sibling
+// of the bundle.
 declare const __ROLODEXTER_CJS_GENERATOR__: string | undefined;
-const generatorModuleUrl = typeof __filename !== "undefined" && typeof __ROLODEXTER_CJS_GENERATOR__ === "string"
+const generatorModuleUrl = typeof __ROLODEXTER_CJS_GENERATOR__ === "string"
   ? pathToFileURL(join(dirname(__filename), __ROLODEXTER_CJS_GENERATOR__)).href
   : import.meta.url;
 

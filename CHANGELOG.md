@@ -5,8 +5,106 @@ All notable changes to **rolodexter** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [3.1.0] - 2026-12-25
 
+**TL;DR**
+
+- **An opt-out is no longer saved as consent.** A "yes" under `Marketing Opt
+  Out` or `Email Unsubscribed` came out as `subscribed`.
+- **`--dedupe` stops merging people who share a placeholder** or a manager's
+  email.
+- **`map` tells you what it could not clean**, and refuses a region that does
+  not exist (`UK` instead of `GB`).
+- **No more 100,000-row limit** on JSON and CSV output, and `map` in Python is
+  about 3.5 times faster.
+- **A stopped run leaves no temporary file of contact data behind.**
+
+**Upgrading from 3.0.x**
+
+- Some headers now map to a different field, or to nothing where they used to
+  be guessed. Run `rolodexter profile` on a usual file to see what moved.
+- `map` with an unknown `--region` now stops with exit code 2.
+- npm: `format_international` prints some countries' numbers with different
+  separators, the ones Python prints.
+
+Everything below is in both packages unless a line says otherwise.
+
+### Fixed
+
+Matching
+
+- **An opt-out is no longer recorded as consent.** `Marketing Opt Out`,
+  `Email Unsubscribed` and `Is Unsubscribed` landed in `subscribed`, so a "yes"
+  meant the opposite; they are `email_opt_out` now. `Email Opt In` had the
+  reverse problem and is `subscribed`. `Unverified` and `Unconfirmed` no longer
+  count as `verified`, and consent to another channel (`SMS Subscribed`) is no
+  longer read as consent to email.
+- **`--dedupe` and `get_identity_keys()` no longer merge different people** who
+  share a placeholder id (`N/A`, `unknown`), a placeholder phone number, or a
+  column the matcher only guessed was theirs, such as a manager's email.
+- **A full stop in a header no longer hides the words before it.** `Asst. Phone`
+  and `Emerg. Phone` are not the contact's own phone, and neither is a nested
+  `manager.email`.
+- **Headers whose words rule a guess out map to nothing**: `Created By` was
+  `created_at`, `Company Phone` was `company`, `Mac Address` was `email`.
+- `map_payload` no longer appends to a list that belongs to the caller.
+
+Values
+
+- **A mistyped region is reported.** `UK` (for `GB`) left every local phone
+  number uncleaned without a word. The CLI refuses it with `unknown region 'UK'
+  (did you mean GB?)`, and the library warns. Lower-case codes work everywhere.
+- **`* myContacts ::: Friends`**, how Google Contacts writes several labels in
+  one cell, becomes a list. Dotted initials are capitalized: `J.R.R. Tolkien`,
+  not `J.r.r. Tolkien`.
+- **npm: phone numbers read and print as in Python.** `format_international`
+  keeps each country's own separators (`+81 3-1234-5678`), `is_number_match`
+  compares numbers given without a region, and a date in a phone column
+  (`15 March 2024`) is no longer turned into a number.
+- `is_number_match` understands a leading `00` or `011`, as `parse` does.
+- `map_dataframe` gives each row its own list, and reports a repeated warning
+  once with a count.
+
+Command line
+
+- **`map` says what it could not clean.** It now ends with a count of phone
+  numbers, emails and dates it left as they were, and names any `--languages`
+  code that has no generated pack or does not exist.
+- **Repeated column names keep their meaning.** A second `Address` column was
+  filed as address line 2, and a column could be lost when the file already had
+  an `Email__2`.
+- **`--schema-out` cannot overwrite** the input, the output, the quarantine file
+  or the duplicates file. Two spellings of one file count as the same file.
+- **`-o out.tsv` writes tabs**, as `.tsv` input is read.
+- **`profile` counts malformed rows** and exits 2, instead of leaving them out.
+- **An Excel workbook is named as one**, rather than blamed on `--encoding`.
+- **A run that is stopped leaves no temporary file behind**, and exits 130
+  (Ctrl+C) or 143 (terminated, or Ctrl+Break on Windows).
+- Python: a cell longer than 131,072 characters no longer stops the run; output
+  files get normal permissions instead of owner-only, and a replaced file keeps
+  its own; a translation request that hangs no longer keeps
+  `rolodexter-i18n` from exiting.
+- Python: without the `fuzzy` extra, `map` says that misspelled headers were not
+  matched.
+
+Packages
+
+- **npm: `require("rolodexter")` and `require("rolodexter/core")` share one set
+  of classes**, so `instanceof` works across them.
+- **npm: `import("rolodexter")` works from `node -e`** and other code that has
+  no file of its own.
+- The release workflow installs Bun before it publishes to npm, and PyPI waits
+  for npm, so a failed npm publish cannot leave the two on different versions.
+
+### Changed
+
+- **`--dedupe` still reads a `Customer ID` column as a person's own id**, now
+  documented and tested, with the option that leaves it out.
+- **JSON and CSV output no longer stop at 100,000 rows.** Large output goes
+  through a temporary file instead of memory. `--max-materialized-rows` still
+  sets a limit when you pass one.
+- **Python: `map` is about 3.5 times faster** on a 120,000-row CSV (19.9 s to
+  5.4 s). A plain one-word name skips the name parser; results do not change.
 - **JS: unrecognised headers resolve about 27 times faster** (4.2 ms to 0.15 ms each in a benchmark on Node 24). The fuzzy layer now skips aliases that share too few characters with the header to reach the match threshold, so verdicts do not change.
 
 ## [3.0.1] - 2026-12-16

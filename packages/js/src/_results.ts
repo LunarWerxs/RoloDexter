@@ -4,10 +4,47 @@
 import { FieldMatch, PHONE_FIELDS, isMatched } from "./_models.js";
 import { EMAIL_SHAPE_RE } from "./_normalizers.js";
 import { lockPythonFrozenFields, pyRepr, pyString, pyStrip, pythonLiteral } from "./_pycompat.js";
+import { TABLES } from "./_tables.js";
 
 // Phone fields whose number belongs to one person. work_phone (often a
 // switchboard) and fax are shared, so they never become identity keys.
 const IDENTITY_PHONE_FIELDS = ["phone", "home_phone", "whatsapp"] as const;
+// The fields whose cell values become identity keys and that a value-shape
+// guess can also fill.
+const IDENTITY_VALUE_FIELDS: ReadonlySet<string> = new Set(["email", ...IDENTITY_PHONE_FIELDS]);
+
+// Filler numbers people type to get past a required field: one digit nine or
+// more times (000-000-0000, 555-555-5555) or the digits in order.
+const FILLER_PHONE_RE = /(?:(\d)\1{8}|0123456789|1234567890)$/;
+const PLACEHOLDER_IDS: ReadonlySet<string> = new Set(TABLES.placeholder_ids);
+
+/** True for a filler ID: "N/A", "none", or only zeros and punctuation. */
+function isPlaceholderId(text: string): boolean {
+  return PLACEHOLDER_IDS.has(text.toLowerCase()) || /^[0\-_.*?#/ ]*$/.test(text);
+}
+
+function flatEmails(value: unknown): string[] {
+  const result: string[] = [];
+  for (const email of Array.isArray(value) ? value : [value]) {
+    if (email == null) {
+      continue;
+    }
+    const text = pyString(email);
+    if (!result.includes(text)) {
+      result.push(text);
+    }
+  }
+  return result;
+}
+
+// For each email or phone field that a value-shape guess contributed to: what
+// the header-matched columns alone gave it. Set by the mapper, beside the
+// result rather than on it, because a result's fields are its public shape.
+const namedValues = new WeakMap<MappingResult, Record<string, unknown>>();
+
+function noteNamedValues(result: MappingResult, named: Record<string, unknown>): void {
+  namedValues.set(result, named);
+}
 
 export class MappingProfile {
   readonly rows_seen: number;
@@ -189,19 +226,7 @@ export class MappingResult {
   }
 
   get_all_emails(): string[] {
-    const value = this.normalized.email;
-    const emails = Array.isArray(value) ? value : [value];
-    const result: string[] = [];
-    for (const email of emails) {
-      if (email == null) {
-        continue;
-      }
-      const text = pyString(email);
-      if (!result.includes(text)) {
-        result.push(text);
-      }
-    }
-    return result;
+    return flatEmails(this.normalized.email);
   }
 
   /**
@@ -211,7 +236,13 @@ export class MappingResult {
    * only from a phone that normalized to E.164 (starts with `+`; an `;ext=`
    * suffix is dropped from the key). work_phone and fax are left out, because
    * a switchboard or office fax is shared. Placeholders such as `n/a` or `-`
-   * never become keys.
+   * never become keys, and neither do filler numbers (`000-000-0000`,
+   * `123-456-7890`) and filler IDs (`N/A`, `0`, `unknown`).
+   *
+   * An email or phone counts only when a column header named it. One that was
+   * recognised from its shape in an unknown column, or found in free text, may
+   * be somebody else's: every row naming the same manager would otherwise look
+   * like the same person.
    */
   get_identity_keys(): string[] {
     const keys: string[] = [];
@@ -221,20 +252,24 @@ export class MappingResult {
       }
     };
 
-    for (const email of this.get_all_emails()) {
+    const named = namedValues.get(this);
+    const held = (field: string): unknown =>
+      named !== undefined && field in named ? named[field] : this.normalized[field];
+
+    for (const email of flatEmails(held("email"))) {
       const text = pyStrip(email).toLowerCase();
       if (text && EMAIL_SHAPE_RE.test(text)) {
         add(`email:${text}`);
       }
     }
     for (const field of IDENTITY_PHONE_FIELDS) {
-      const raw = this.normalized[field];
+      const raw = held(field);
       for (const phone of Array.isArray(raw) ? raw : [raw]) {
         if (typeof phone !== "string") {
           continue;
         }
         const text = pyStrip(phone).split(";ext=", 1)[0] ?? "";
-        if (text.startsWith("+") && text.length > 1) {
+        if (text.startsWith("+") && text.length > 1 && !FILLER_PHONE_RE.test(text)) {
           add(`phone:${text}`);
         }
       }
@@ -260,7 +295,7 @@ export class MappingResult {
         continue;
       }
       const text = pyStrip(pyString(sourceId));
-      if (text) {
+      if (text && !isPlaceholderId(text)) {
         add(`${prefix}:${text}`);
       }
     }
@@ -367,4 +402,4 @@ function makeMappingMatches(
 // File-private in index.ts; exported here only because the split put
 // their callers in another module. Not part of the package's public API -
 // ./public.ts and ./core.ts still decide that.
-export { MappingMatches, makeMappingMatches };
+export { IDENTITY_VALUE_FIELDS, MappingMatches, makeMappingMatches, noteNamedValues };

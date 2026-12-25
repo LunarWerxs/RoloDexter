@@ -12,6 +12,7 @@ together.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from importlib import import_module
@@ -407,14 +408,18 @@ class ContactMapper(ContactMapperBase):
 
         Every warning :func:`value_warnings` gives (phones that did not reach
         E.164, emails that are not shaped like one, ambiguous dates) is
-        logged, header and category only, and raised in *strict* mode.  Each
-        distinct cell value of a column is cleaned once per call.
+        logged, header and category only, and raised in *strict* mode: one
+        line per column and category, with the number of cells when there are
+        several.  Each distinct cell value of a column is cleaned once per
+        call.
 
         Requires pandas (``pip install rolodexter[pandas]``).
 
         .. versionadded:: 2.8.0
         .. versionchanged:: 2.14.0
            Warns on every value warning, dates included.
+        .. versionchanged:: 3.1.0
+           Logs one line per column and category instead of one per cell.
         """
         try:
             import_module("pandas")
@@ -452,10 +457,17 @@ class ContactMapper(ContactMapperBase):
         out = df.rename(columns=rename)
         warnings: list[str] = []
         if do_norm:
-            warnings = self._normalize_dataframe_columns(out, rename, region)
+            fields = {col: schema.matches[str(col)].canonical for col in rename}
+            warnings = self._normalize_dataframe_columns(out, rename, fields, region)
         if warnings:
             headers = [str(c) for c in columns]
-            log_lines = [_warning_log_line(w, headers) for w in warnings]
+            # One line per column and category, however many cells are bad: a
+            # column of 100,000 "n/a" emails is one problem, not 100,000.
+            counts = Counter(_warning_log_line(w, headers) for w in warnings)
+            log_lines = [
+                line if count == 1 else f"{line} ({count} values)"
+                for line, count in counts.items()
+            ]
             for line in log_lines:
                 logger.warning("%s", line)
             if is_strict:
@@ -505,7 +517,10 @@ class ContactMapper(ContactMapperBase):
 
     @staticmethod
     def _normalize_dataframe_columns(
-        out: Any, rename: dict[Any, str], region: str | None
+        out: Any,
+        rename: dict[Any, str],
+        fields: dict[Any, str],
+        region: str | None,
     ) -> list[str]:
         """Normalize each renamed column of `out` in place; return any value warnings.
 
@@ -513,6 +528,9 @@ class ContactMapper(ContactMapperBase):
         blank), so each distinct ``(field, value)`` is cleaned once per call.
         The value's type is part of the key: ``1`` and ``True`` are equal in
         Python but clean differently.  Unhashable cells are cleaned each time.
+        A cleaned list (tags) is copied for each cell, so editing one contact's
+        list leaves the others alone.  *fields* names each column's canonical
+        field; the new column name may carry a ``__N`` suffix.
         """
         warnings: list[str] = []
         cleaned: dict[tuple[str, type, Any], Any] = {}
@@ -520,7 +538,8 @@ class ContactMapper(ContactMapperBase):
         def clean(field_name: str, value: Any) -> Any:
             try:
                 key = (field_name, type(value), value)
-                return cleaned[key]
+                result = cleaned[key]
+                return list(result) if isinstance(result, list) else result
             except KeyError:
                 result = normalize_value(field_name, value, default_region=region)
                 cleaned[key] = result
@@ -529,7 +548,7 @@ class ContactMapper(ContactMapperBase):
                 return normalize_value(field_name, value, default_region=region)
 
         for old_name, new_name in rename.items():
-            canonical = new_name.split("__", 1)[0]
+            canonical = fields[old_name]
             out[new_name] = out[new_name].map(lambda v, c=canonical: clean(c, v))
             for final in out[new_name]:
                 warnings.extend(value_warnings(str(old_name), canonical, final))
@@ -625,6 +644,8 @@ class MappingSchema:
         table would decide today.  Seeded verdicts are kept apart from the
         size-limited header cache, so ``header_cache_max_size=0``,
         :meth:`ContactMapper.clear_cache` and eviction do not drop them.
+        The one thing that outranks the plan is an override given to *mapper*:
+        it corrects a single column without editing the plan.
 
         Value-shape heuristics are per-row by nature and are not part of a
         saved plan, so a header the plan records as ``unknown`` can still be
@@ -640,6 +661,8 @@ class MappingSchema:
         .. versionadded:: 2.11.0
         .. versionchanged:: 2.14.0
            Refuses a field name that is not a known field.
+        .. versionchanged:: 3.1.0
+           *mapper*'s overrides win over the plan.
         """
         if not isinstance(data, dict):
             raise PatternLoadError("Invalid mapping schema: expected an object")
@@ -708,6 +731,9 @@ class MappingSchema:
                 "use column_map() explicitly instead"
             )
         mapper.seed_header_cache(matches)
+        for header in matches:
+            if mapper._is_overridden(header):  # pylint: disable=protected-access
+                matches[header] = mapper.identify(header, default_region=region)
         return cls(matches=matches, mapper=mapper, default_region=region)
 
 

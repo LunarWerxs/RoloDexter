@@ -1,8 +1,9 @@
 // Phone parsing, formatting, matching and extraction.
 // Extracted verbatim from index.ts, which re-exports every public name here.
 
-import { findPhoneNumbersInText, getCountries, getCountryCallingCode, parsePhoneNumberFromString } from "libphonenumber-js/max";
+import { Metadata, findPhoneNumbersInText, getCountries, getCountryCallingCode, isSupportedCountry, parsePhoneNumberFromString } from "libphonenumber-js/max";
 import type { CountryCode, PhoneNumber as LibPhoneNumber } from "libphonenumber-js/max";
+import { normalizeCountry } from "./_geo.js";
 import { FieldMatch, HEURISTIC_CONFIDENCE, PHONE_FIELDS, fieldMatch, mergeValue } from "./_models.js";
 import { attributeError, lockPythonFrozenFields, pyRepr, pyStrip, pythonMissingRequiredArg, pythonMissingRequiredArgs, pythonPositionalTypeError, pythonRangePositionalTypeError, pythonTypeName } from "./_pycompat.js";
 import { require } from "./_runtime.js";
@@ -324,14 +325,43 @@ export function is_valid(raw: string, default_region: string | null = null): boo
   return isValid(raw, default_region);
 }
 
+// One display format of the phone library's metadata. Present at run time; the
+// library's typings stop at `numberingPlan`.
+interface PhoneFormat {
+  pattern(): string;
+  internationalFormat(): string;
+  leadingDigitsPatterns(): string[];
+}
+
+/**
+ * The number as Google's metadata writes it for callers abroad.
+ * libphonenumber-js replaces every separator with a space ("+81 3 1234 5678");
+ * Python's phonenumbers keeps the format's own ("+81 3-1234-5678").
+ */
 function formatInternational(phone: PhoneNumber): string {
   const parsed = phoneNumberObjects.get(phone);
-  if (parsed && phone.calling_code === 1 && /^\d{10}$/.test(phone.national_number)) {
-    const national = phone.national_number;
-    const formatted = `+1 ${national.slice(0, 3)}-${national.slice(3, 6)}-${national.slice(6)}`;
-    return phone.extension ? `${formatted} ext. ${phone.extension}` : formatted;
+  const national = phone.national_number;
+  const country = mainRegion(phone.calling_code);
+  if (parsed === undefined || country === undefined) {
+    return parsed?.formatInternational() ?? `+${phone.calling_code} ${national}`;
   }
-  return parsed?.formatInternational() ?? `+${phone.calling_code} ${phone.national_number}`;
+  const metadata = new Metadata();
+  metadata.selectNumberingPlan(country);
+  const formats = (metadata.numberingPlan as unknown as { formats(): PhoneFormat[] }).formats();
+  const format = formats.find((candidate) => {
+    const leading = candidate.leadingDigitsPatterns().at(-1);
+    return (leading === undefined || national.search(leading) === 0) &&
+      new RegExp(`^(?:${candidate.pattern()})$`).test(national);
+  });
+  const formatted = format === undefined
+    ? national
+    : national.replace(new RegExp(format.pattern()), format.internationalFormat());
+  return `+${phone.calling_code} ${formatted}${phone.extension ? ` ext. ${phone.extension}` : ""}`;
+}
+
+/** The first region of a calling code, whose numbering plan the others share: 1 -> US. */
+function mainRegion(callingCode: number): CountryCode | undefined {
+  return phoneMetadata.country_calling_codes?.[String(callingCode)]?.[0] as CountryCode | undefined;
 }
 
 export function format_international(phone: PhoneNumber): string {
@@ -380,6 +410,56 @@ export function number_type(phone: PhoneNumber): number {
   return numberType(phone);
 }
 
+/** The digits of a number written without a country code, or undefined for other text. */
+function bareNationalNumber(raw: string | PhoneNumber): { digits: string; extension: string | null } | undefined {
+  if (typeof raw !== "string") {
+    return undefined;
+  }
+  const text = preprocessPhoneRaw(raw, false);
+  const extension = /\s+ext\s+(\d+)$/i.exec(text);
+  const number = extension ? text.slice(0, extension.index) : text;
+  if (/[+\uFF0B\p{L}]/u.test(number)) {
+    return undefined;
+  }
+  const digits = number.replace(/\D/g, "");
+  return digits.length >= 2 && digits.length <= 17 ? { digits, extension: extension?.[1] ?? null } : undefined;
+}
+
+/** Compare two numbers of which at least one names no country, so never EXACT_MATCH. */
+function matchWithoutCountry(
+  first: PhoneNumber | null,
+  second: PhoneNumber | null,
+  a: string | PhoneNumber,
+  b: string | PhoneNumber,
+): number {
+  const known = first ?? second;
+  if (known) {
+    // Read the other one as if it were from the same country.
+    const region = mainRegion(known.calling_code);
+    const other = first ? b : a;
+    const parsed = typeof other === "string" && bareNationalNumber(other) ? parsePhoneForMatch(other, region) : null;
+    if (!parsed) {
+      return MatchType.NOT_A_NUMBER;
+    }
+    const match = isNumberMatch(known, parsed);
+    return match === MatchType.EXACT_MATCH ? MatchType.NSN_MATCH : match;
+  }
+  const left = bareNationalNumber(a);
+  const right = bareNationalNumber(b);
+  if (!left || !right) {
+    return MatchType.NOT_A_NUMBER;
+  }
+  if (left.extension && right.extension && left.extension !== right.extension) {
+    return MatchType.NO_MATCH;
+  }
+  if (left.digits === right.digits && left.extension === right.extension) {
+    return MatchType.NSN_MATCH;
+  }
+  return left.digits.endsWith(right.digits) || right.digits.endsWith(left.digits)
+    ? MatchType.SHORT_NSN_MATCH
+    : MatchType.NO_MATCH;
+}
+
 function isNumberMatch(
   a: string | PhoneNumber,
   b: string | PhoneNumber,
@@ -388,7 +468,7 @@ function isNumberMatch(
   const first = a instanceof PhoneNumber ? a : parsePhoneForMatch(a, default_region);
   const second = b instanceof PhoneNumber ? b : parsePhoneForMatch(b, default_region);
   if (!first || !second) {
-    return MatchType.NOT_A_NUMBER;
+    return matchWithoutCountry(first, second, a, b);
   }
   if (first.e164 === second.e164) {
     if (first.extension === second.extension) {
@@ -433,6 +513,48 @@ function asCountryCode(region: string | null | undefined): CountryCode | undefin
   return region ? (region.toUpperCase() as CountryCode) : undefined;
 }
 
+/**
+ * Say what is wrong with a region code, or undefined when it is usable.
+ *
+ * libphonenumber treats an unknown region as no region at all, so a plausible
+ * slip ("UK" for "GB") would leave every national-format number uncleaned
+ * without a word. No region (null or "") is a choice, not a mistake. Python:
+ * `region_problem`.
+ */
+function regionProblem(defaultRegion: string | null | undefined): string | undefined {
+  if (!defaultRegion || typeof defaultRegion !== "string" || isSupportedCountry(defaultRegion.toUpperCase())) {
+    return undefined;
+  }
+  const meant = normalizeCountry(defaultRegion);
+  const hint = isSupportedCountry(meant)
+    ? `did you mean ${meant}?`
+    : "expected an ISO-3166 alpha-2 code such as US or GB";
+  return `unknown region ${pyRepr(defaultRegion)} (${hint})`;
+}
+
+// Words in front of the number ("Mobile: (212) 555-0102"), up to its first
+// digit, plus sign, or the bracket that opens it.
+const PHONE_LABEL_RE = /^[^\d+\uFF0B]*?(?=\(?[\d+\uFF0B])/;
+
+// A number's first three digits, with nothing but punctuation between them.
+const PHONE_START_RE = /^[+\uFF0B]*(?:[^\d\p{L}]*\d){3}/u;
+
+/**
+ * Turn the letters of a vanity number ("1-800-FLOWERS") into keypad digits. A
+ * label before the number is dropped first, or its letters would become digits
+ * too, and so are fewer than three letters, which spell nothing. Text whose
+ * letters come before the third digit is no number at all ("15 March 2024").
+ * Python's phonenumbers reads all three the same way.
+ */
+function phoneLettersToDigits(numberText: string): string {
+  const text = numberText.replace(PHONE_LABEL_RE, "");
+  if (/[A-Za-z]/.test(text) && !PHONE_START_RE.test(text)) {
+    return "";
+  }
+  const spells = (text.match(/[A-Za-z]/g)?.length ?? 0) >= 3;
+  return text.replace(/[A-Za-z]/g, (letter) => (spells ? PHONE_ALPHA_MAP[letter.toUpperCase()] ?? letter : ""));
+}
+
 function preprocessPhoneRaw(raw: string, rewriteDialout = true): string {
   let text = pyStrip(raw);
   if (TEL_URI_RE.test(text)) {
@@ -451,7 +573,7 @@ function preprocessPhoneRaw(raw: string, rewriteDialout = true): string {
   const extensionText = extensionMatch?.[0] ?? "";
   const numberText = extensionText ? text.slice(0, -extensionText.length) : text;
   if (/\d/.test(numberText)) {
-    text = numberText.replace(/[A-Za-z]/g, (letter) => PHONE_ALPHA_MAP[letter.toUpperCase()] ?? letter) + extensionText;
+    text = phoneLettersToDigits(numberText) + extensionText;
   }
   return text;
 }
@@ -603,4 +725,4 @@ function extractEmbeddedPhones(
 // File-private in index.ts; exported here only because the split put
 // their callers in another module. Not part of the package's public API -
 // ./public.ts and ./core.ts still decide that.
-export { extractEmbeddedPhones, isPossiblePhone, normalizePhone };
+export { extractEmbeddedPhones, isPossiblePhone, normalizePhone, regionProblem };

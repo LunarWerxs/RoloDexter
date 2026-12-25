@@ -28,17 +28,22 @@ from __future__ import annotations
 import argparse
 import contextlib
 import csv
+import importlib.util
 import io
 import json
 import os
+import signal
 import sys
 import tempfile
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
 
 from . import __version__
+from ._files import atomic_output as _atomic_output
+from ._models import WarningCategory, _warning_category
+from ._phone import region_problem
 from .core import (
     CanonicalField,
     ContactMapper,
@@ -47,7 +52,6 @@ from .core import (
     RolodexterError,
 )
 
-DEFAULT_MAX_MATERIALIZED_ROWS = 100_000
 DEFAULT_MAX_JSON_INPUT_BYTES = 50 * 1024 * 1024
 # Matches below this are reported for review.  Exact (1.0) and normalized
 # (0.95) matches are header-derived and reliable; fuzzy (0.85/0.70) and
@@ -58,6 +62,10 @@ MAX_SUMMARY_COLUMNS = 20
 # from 1 (the run itself failed) so a caller can tell "nothing was produced"
 # from "output written, but some rows did not make it".
 EXIT_PARTIAL = 2
+# Exit codes of a run stopped from outside: 128 + the signal number, as shells
+# report it.
+EXIT_INTERRUPTED = 130
+EXIT_TERMINATED = 143
 # Accepted --encoding names (case-insensitive) -> the name used in messages.
 # UTF-8 always tolerates a leading byte-order mark, as Excel writes one.
 ENCODING_NAMES = {
@@ -81,6 +89,34 @@ SNIFF_CHARS = 65_536
 SNIFF_DELIMITERS = (",", ";", "\t", "|")
 # Leading characters a spreadsheet may run as a formula (--csv-safe).
 CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+# Formatted rows wait in memory up to this size, then in a private temp file.
+SPOOL_MEMORY_BYTES = 16 * 1024 * 1024
+# The csv module's default stops at 131,072 characters, which a long notes
+# column exceeds. This is the largest limit every platform accepts.
+CSV_FIELD_LIMIT = 2**31 - 1
+# First bytes of files that are often passed by mistake: .xlsx (a zip archive)
+# and the older .xls. Neither is text, whatever the file is called.
+SPREADSHEET_SIGNATURES = (b"PK\x03\x04", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+# Value-level warnings, counted over the whole run: category -> message.
+VALUE_WARNINGS = (
+    (
+        WarningCategory.PHONE_NORMALIZATION.value,
+        "phone value(s) could not be normalized to E.164; check --region",
+    ),
+    (
+        WarningCategory.EMAIL_VALIDATION.value,
+        "email value(s) do not look like an email address",
+    ),
+    (
+        WarningCategory.DATE_AMBIGUOUS.value,
+        "date value(s) are ambiguous (day/month order unknown) and were left as they are",
+    ),
+    (
+        WarningCategory.EMBEDDED_PHONE_LIMIT.value,
+        "time(s) an embedded phone limit was reached, so some numbers in "
+        "free text were not extracted",
+    ),
+)
 
 # ── I/O helpers ────────────────────────────────────────────────────────
 
@@ -107,9 +143,14 @@ class _MapStats:
     # Insertion-ordered set of every header seen, so --schema-out does not
     # have to re-read the input file (which would re-emit its warnings).
     headers_seen: dict[str, None] = field(default_factory=dict)
+    # Warning category -> how many values raised it.
+    value_warnings: dict[str, int] = field(default_factory=dict)
 
     def note_result(self, result: MappingResult) -> None:
-        """Record which columns were dropped or matched only weakly."""
+        """Record what was dropped, matched only weakly or left uncleaned."""
+        for warning in result.warnings:
+            category = _warning_category(warning)
+            self.value_warnings[category] = self.value_warnings.get(category, 0) + 1
         for match in result.field_matches:
             self.headers_seen.setdefault(match.original, None)
             if not match.is_matched:
@@ -137,6 +178,61 @@ def _report_extra_cells(path: str, read_stats: _ReadStats) -> None:
             "column and were dropped",
             file=sys.stderr,
         )
+
+
+def _report_value_warnings(counts: dict[str, int]) -> None:
+    """Say how many values are in the output but were not cleaned."""
+    for category, message in VALUE_WARNINGS:
+        if counts.get(category):
+            print(f"warning: {counts[category]} {message}", file=sys.stderr)
+
+
+def _report_languages(mapper: ContactMapper, languages: list[str] | None) -> None:
+    """Say which requested languages are not in effect.
+
+    The library logs this, but a command-line user has no log to look at, and
+    the only other sign is that localized headers go unmatched.
+    """
+    if not languages:
+        return
+    from .i18n import normalize_language_code  # pylint: disable=import-outside-toplevel
+
+    loaded = set(mapper._registry.loaded_languages)  # pylint: disable=protected-access
+    codes = [(raw, normalize_language_code(raw)) for raw in languages]
+    missing = dict.fromkeys(code for _, code in codes if code and code not in loaded)
+    unknown = dict.fromkeys(raw for raw, code in codes if code is None)
+    if missing:
+        print(
+            f"warning: no generated aliases for language(s) {', '.join(missing)}, so "
+            "headers in them are not recognized; generate them once with: "
+            f"rolodexter-i18n --languages {','.join(missing)}",
+            file=sys.stderr,
+        )
+    if unknown:
+        print(
+            "warning: unsupported language code(s) "
+            f"{', '.join(repr(code) for code in unknown)} ignored; "
+            "'rolodexter-i18n --list' shows the supported ones",
+            file=sys.stderr,
+        )
+
+
+def _report_missing_fuzzy() -> None:
+    """Mention the optional typo matching where its absence costs a column."""
+    if importlib.util.find_spec("rapidfuzz") is None:
+        print(
+            "  note: matching of misspelled headers is not installed; add it with: "
+            'pip install "rolodexter[fuzzy]"',
+            file=sys.stderr,
+        )
+
+
+def _region_arg(raw: str) -> str:
+    """argparse type for --region: a known country code, in any case, or empty."""
+    problem = region_problem(raw)
+    if problem is not None:
+        raise argparse.ArgumentTypeError(problem)
+    return raw.upper()
 
 
 def _encoding_arg(raw: str) -> str:
@@ -226,6 +322,24 @@ def _detect_format(path: str | None, explicit: str) -> str:
     return "csv"
 
 
+def _reject_spreadsheet(path: str) -> None:
+    """Stop on an Excel file, which no --encoding can turn into text.
+
+    Goes by the first bytes, not the name: a .xlsx renamed to .csv fails the
+    same way, and a text file called .xls maps fine.  Device paths such as
+    /dev/stdin are left alone, since reading them here would consume the input.
+    """
+    if path.startswith(("/dev/", "/proc/")) or not os.path.isfile(path):
+        return
+    with open(path, "rb") as fh:
+        start = fh.read(8)
+    if start.startswith(SPREADSHEET_SIGNATURES):
+        raise ValueError(
+            f"{path} is an Excel workbook or another binary file, not text; open it "
+            "in your spreadsheet app, save it as CSV, and use that file"
+        )
+
+
 def _dedupe_headers(raw_headers: list[str]) -> tuple[list[str], int]:
     """Return unique header names, suffixing repeats, plus how many were renamed.
 
@@ -234,19 +348,33 @@ def _dedupe_headers(raw_headers: list[str]) -> tuple[list[str], int]:
     the mapper ever saw it.  Renaming the repeats to ``Email__2`` keeps both
     values and lets the mapper's own collision handling merge them into a list,
     which is the documented behavior for two headers that mean the same field.
+    A suffix that would repeat another column's own name is skipped.
     """
+    names = _header_names(raw_headers)
+    taken = set(names)
     seen: dict[str, int] = {}
     out: list[str] = []
     renamed = 0
-    for index, header in enumerate(raw_headers):
-        name = (header or "").strip() or f"column_{index + 1}"
-        count = seen.get(name, 0) + 1
-        seen[name] = count
+    for original in names:
+        name = original
+        count = seen.get(original, 0) + 1
         if count > 1:
-            name = f"{name}__{count}"
+            while f"{original}__{count}" in taken:
+                count += 1
+            name = f"{original}__{count}"
+            taken.add(name)
             renamed += 1
+        seen[original] = count
         out.append(name)
     return out, renamed
+
+
+def _header_names(raw_headers: list[str]) -> list[str]:
+    """The stripped header cells, with a stand-in name for each blank one."""
+    return [
+        (header or "").strip() or f"column_{index + 1}"
+        for index, header in enumerate(raw_headers)
+    ]
 
 
 def _looks_like_data_not_headers(
@@ -281,6 +409,14 @@ def _looks_like_data_not_headers(
     return False
 
 
+def _csv_records(reader: Any, path: str) -> Iterator[list[str]]:
+    """The reader's records; a file it cannot parse is bad input, not a bug."""
+    try:
+        yield from reader
+    except csv.Error as exc:
+        raise ValueError(f"{path}, line {reader.line_num}: {exc}") from exc
+
+
 def _read_csv_rows(
     path: str,
     *,
@@ -294,9 +430,8 @@ def _read_csv_rows(
     delim = _csv_delimiter(path, delimiter, encoding)
     with open(path, newline="", encoding=_PYTHON_CODECS[encoding]) as fh:
         reader = csv.reader(fh, delimiter=delim)
-        try:
-            raw_headers = next(reader)
-        except StopIteration:
+        raw_headers = next(_csv_records(reader, path), None)
+        if raw_headers is None:
             return
         headers, renamed = _dedupe_headers(raw_headers)
         if renamed:
@@ -305,6 +440,18 @@ def _read_csv_rows(
                 "renamed with a __N suffix so no column is lost",
                 file=sys.stderr,
             )
+            if mapper is not None:
+                # "Address__2" is only this row's key for a second "Address"
+                # column; read as a header it would mean address line 2.
+                mapper._alias_headers(  # pylint: disable=protected-access
+                    {
+                        name: original
+                        for name, original in zip(
+                            headers, _header_names(raw_headers), strict=True
+                        )
+                        if name != original
+                    }
+                )
         if mapper is not None and _looks_like_data_not_headers(
             raw_headers, mapper, default_region=default_region
         ):
@@ -315,7 +462,7 @@ def _read_csv_rows(
                 "with one.",
                 file=sys.stderr,
             )
-        for row_number, values in enumerate(reader, start=2):
+        for row_number, values in enumerate(_csv_records(reader, path), start=2):
             if not values:
                 # A blank line is not an empty contact; the JS CLI skips it too.
                 continue
@@ -346,6 +493,7 @@ def _read_row_items(
     Undecodable input stops the run with one message naming --encoding, never
     a row of replacement characters.
     """
+    _reject_spreadsheet(path)
     try:
         yield from _read_decoded_items(
             path,
@@ -426,31 +574,6 @@ def _read_decoded_items(
                     )
 
 
-def _read_rows(
-    path: str,
-    fmt: str,
-    *,
-    mapper: ContactMapper | None = None,
-    max_json_bytes: int | None = DEFAULT_MAX_JSON_INPUT_BYTES,
-    encoding: str = DEFAULT_ENCODING,
-    delimiter: str | None = None,
-    read_stats: _ReadStats | None = None,
-) -> Iterator[dict[str, Any]]:
-    """Yield raw contact dicts from *path* in the given *fmt*."""
-    for item in _read_row_items(
-        path,
-        fmt,
-        max_json_bytes=max_json_bytes,
-        mapper=mapper,
-        encoding=encoding,
-        delimiter=delimiter,
-        read_stats=read_stats,
-    ):
-        if isinstance(item, _RowFailure):
-            raise ValueError(f"row {item.row_number}: {item.error}")
-        yield item.data
-
-
 def _scalarize(value: Any) -> Any:
     """Flatten list/dict values so they fit in a single CSV cell."""
     if isinstance(value, list):
@@ -487,14 +610,14 @@ def _row_payload(result: MappingResult, *, keep_unmapped: bool) -> dict[str, Any
     return merged
 
 
-def _collect_normalized_rows(
+def _output_rows(
     results: Iterable[MappingResult],
     *,
     max_rows: int | None,
     materialized_for: str,
     keep_unmapped: bool = False,
-) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
+) -> Iterator[dict[str, Any]]:
+    """Yield the output dict of each result, up to an explicit row limit."""
     for index, result in enumerate(results, start=1):
         if max_rows is not None and index > max_rows:
             raise ValueError(
@@ -502,8 +625,19 @@ def _collect_normalized_rows(
                 f"{max_rows} row(s); use --format jsonl for streaming output "
                 "or raise --max-materialized-rows"
             )
-        rows.append(_row_payload(result, keep_unmapped=keep_unmapped))
-    return rows
+        yield _row_payload(result, keep_unmapped=keep_unmapped)
+
+
+@contextlib.contextmanager
+def _spool() -> Iterator[IO[bytes]]:
+    """A private scratch file, in memory while small, gone when closed."""
+    with tempfile.SpooledTemporaryFile(max_size=SPOOL_MEMORY_BYTES) as fh:
+        yield fh
+
+
+def _cell_text(value: Any) -> str:
+    """The text ``csv.writer`` writes for *value*."""
+    return "" if value is None else str(value)
 
 
 def _csv_safe_cell(value: Any) -> Any:
@@ -520,26 +654,39 @@ def _write_csv(
     max_rows: int | None,
     keep_unmapped: bool = False,
     csv_safe: bool = False,
+    delimiter: str = ",",
 ) -> int:
-    rows = _collect_normalized_rows(
-        results,
-        max_rows=max_rows,
-        materialized_for="CSV output",
-        keep_unmapped=keep_unmapped,
-    )
-    fieldnames: list[str] = []
-    seen: set[str] = set()
-    for row in rows:
-        for key in row:
-            if key not in seen:
-                seen.add(key)
-                fieldnames.append(key)
-    cell = _csv_safe_cell if csv_safe else (lambda value: value)
-    writer = csv.writer(out)
-    writer.writerow([cell(name) for name in fieldnames])
-    for row in rows:
-        writer.writerow([cell(_scalarize(row.get(name, ""))) for name in fieldnames])
-    return len(rows)
+    """Write CSV whose columns are every field any row has, in first-seen order.
+
+    The header line comes first but is known only after the last row, so the
+    cells of each row wait in a spool rather than every row staying in memory.
+    """
+    cell: Callable[[Any], Any] = _csv_safe_cell if csv_safe else (lambda value: value)
+    columns: dict[str, int] = {}
+    count = 0
+    with _spool() as spool:
+        for row in _output_rows(
+            results,
+            max_rows=max_rows,
+            materialized_for="CSV output",
+            keep_unmapped=keep_unmapped,
+        ):
+            for key in row:
+                columns.setdefault(key, len(columns))
+            cells = [""] * len(columns)
+            for key, value in row.items():
+                cells[columns[key]] = _cell_text(cell(_scalarize(value)))
+            # json.dumps escapes every line break, so one row is one line.
+            spool.write(json.dumps(cells).encode("ascii") + b"\n")
+            count += 1
+        writer = csv.writer(out, delimiter=delimiter)
+        writer.writerow([cell(name) for name in columns])
+        spool.seek(0)
+        width = len(columns)
+        for line in spool:
+            cells = json.loads(line)
+            writer.writerow(cells + [""] * (width - len(cells)))
+    return count
 
 
 def _write_jsonl(
@@ -560,15 +707,30 @@ def _write_json(
     max_rows: int | None,
     keep_unmapped: bool = False,
 ) -> int:
-    rows = _collect_normalized_rows(
-        results,
-        max_rows=max_rows,
-        materialized_for="JSON output",
-        keep_unmapped=keep_unmapped,
-    )
-    json.dump(rows, out, ensure_ascii=False, indent=2)
-    out.write("\n")
-    return len(rows)
+    """Write one indented JSON array, holding only one row at a time.
+
+    The text goes through a spool so that a run that fails half-way prints
+    nothing, rather than an unfinished array.
+    """
+    count = 0
+    with _spool() as spool:
+        for row in _output_rows(
+            results,
+            max_rows=max_rows,
+            materialized_for="JSON output",
+            keep_unmapped=keep_unmapped,
+        ):
+            # Line breaks inside a JSON string are escaped, so every one here is
+            # layout and can take the array's extra indent.
+            text = json.dumps(row, ensure_ascii=False, indent=2).replace("\n", "\n  ")
+            spool.write((",\n  " if count else "[\n  ").encode("ascii"))
+            spool.write(text.encode("utf-8", "surrogatepass"))
+            count += 1
+        spool.write(b"\n]\n" if count else b"[]\n")
+        spool.seek(0)
+        for line in spool:
+            out.write(line.decode("utf-8", "surrogatepass"))
+    return count
 
 
 def _parse_languages(raw: str | None) -> list[str] | None:
@@ -592,7 +754,13 @@ def _default_quarantine_path(args: argparse.Namespace) -> str:
 
 
 def _same_path(left: str, right: str) -> bool:
-    """Return whether two path spellings resolve to the same filesystem path."""
+    """Return whether two paths name the same file.
+
+    Asks the filesystem when both exist: on macOS "Contacts.csv" and
+    "contacts.csv" are one file, which comparing the spellings cannot tell.
+    """
+    with contextlib.suppress(OSError, ValueError):
+        return os.path.samefile(left, right)
     return os.path.normcase(str(Path(left).resolve())) == os.path.normcase(
         str(Path(right).resolve())
     )
@@ -712,31 +880,6 @@ def _map_row_items(
 
 
 @contextlib.contextmanager
-def _atomic_output(path: str) -> Iterator[IO[str]]:
-    """Write to a same-directory temp file, then replace *path* on success."""
-    target = Path(path)
-    temp_name: str | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            "w",
-            newline="",
-            encoding="utf-8",
-            dir=target.parent,
-            prefix=f".{target.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as fh:
-            temp_name = fh.name
-            yield fh
-        os.replace(temp_name, target)
-        temp_name = None
-    finally:
-        if temp_name is not None:
-            with contextlib.suppress(OSError):
-                os.unlink(temp_name)
-
-
-@contextlib.contextmanager
 def _csv_stdout() -> Iterator[IO[str]]:
     """Stdout for CSV, with no newline translation.
 
@@ -784,14 +927,17 @@ def _parse_overrides(raw: list[str] | None) -> dict[str, str] | None:
 
 def _build_mapper(args: argparse.Namespace) -> ContactMapper:
     """Construct the mapper shared by the map and profile commands."""
-    return ContactMapper(
+    languages = _parse_languages(args.languages)
+    mapper = ContactMapper(
         default_region=args.region if args.region is not None else "US",
-        languages=_parse_languages(args.languages),
+        languages=languages,
         normalize=not getattr(args, "no_normalize", False),
         strict=getattr(args, "strict", False),
         confidence_threshold=getattr(args, "min_confidence", 0.0),
         overrides=_parse_overrides(getattr(args, "override", None)),
     )
+    _report_languages(mapper, languages)
+    return mapper
 
 
 def _load_schema(mapper: ContactMapper, path: str) -> MappingSchema:
@@ -813,6 +959,13 @@ def _write_schema(
     with _atomic_output(path) as fh:
         json.dump(schema.to_dict(), fh, ensure_ascii=False, indent=2)
         fh.write("\n")
+
+
+def _check_side_path(label: str, path: str, others: dict[str, str | None]) -> None:
+    """Refuse a side file that would overwrite another file of the same run."""
+    for name, other in others.items():
+        if other and _same_path(path, other):
+            raise ValueError(f"{label} output must differ from the {name} path")
 
 
 def _cmd_map(args: argparse.Namespace) -> int:  # pylint: disable=too-many-branches
@@ -840,7 +993,7 @@ def _cmd_map(args: argparse.Namespace) -> int:  # pylint: disable=too-many-branc
         out_fmt = "json"
 
     stats = _MapStats()
-    max_materialized_rows = _optional_limit(args.max_materialized_rows)
+    max_rows = _optional_limit(args.max_materialized_rows)
     max_json_bytes = _optional_limit(args.max_json_input_bytes)
 
     schema: MappingSchema | None = None
@@ -855,29 +1008,30 @@ def _cmd_map(args: argparse.Namespace) -> int:  # pylint: disable=too-many-branc
             else "US"
         )
     )
+    if args.region is None:
+        problem = region_problem(effective_region)
+        if problem is not None:
+            print(
+                f"warning: {problem} in {args.schema_in}; phone numbers written "
+                "without a country code will not be normalized",
+                file=sys.stderr,
+            )
 
     quarantine_path = (
         _default_quarantine_path(args) if args.on_error == "quarantine" else None
     )
-    if quarantine_path is not None:
-        if _same_path(quarantine_path, args.input):
-            raise ValueError("quarantine output must differ from the input path")
-        if args.output and _same_path(quarantine_path, args.output):
-            raise ValueError(
-                "quarantine output must differ from the mapped output path"
-            )
     duplicates_path: str | None = args.duplicates_output or None
+    # Checked before any row is read. The plan is written last, so a clash used
+    # to replace a finished output, or the original export, with the plan.
+    others: dict[str, str | None] = {"input": args.input, "mapped output": args.output}
+    if quarantine_path is not None:
+        _check_side_path("quarantine", quarantine_path, others)
+    others["quarantine output"] = quarantine_path
     if duplicates_path is not None:
-        if _same_path(duplicates_path, args.input):
-            raise ValueError("duplicates output must differ from the input path")
-        if args.output and _same_path(duplicates_path, args.output):
-            raise ValueError(
-                "duplicates output must differ from the mapped output path"
-            )
-        if quarantine_path is not None and _same_path(duplicates_path, quarantine_path):
-            raise ValueError(
-                "duplicates output must differ from the quarantine output path"
-            )
+        _check_side_path("duplicates", duplicates_path, others)
+    others["duplicates output"] = duplicates_path
+    if args.schema_out:
+        _check_side_path("schema", args.schema_out, others)
 
     read_stats = _ReadStats()
     with contextlib.ExitStack() as stack:
@@ -920,9 +1074,13 @@ def _cmd_map(args: argparse.Namespace) -> int:  # pylint: disable=too-many-branc
             count = _write_csv(
                 results,
                 out,
-                max_rows=max_materialized_rows,
+                max_rows=max_rows,
                 keep_unmapped=args.keep_unmapped,
                 csv_safe=args.csv_safe,
+                # The reader takes a .tsv file as tab-separated, so write it so.
+                delimiter=(
+                    "\t" if (args.output or "").lower().endswith(".tsv") else ","
+                ),
             )
         elif out_fmt == "jsonl":
             count = _write_jsonl(results, out, keep_unmapped=args.keep_unmapped)
@@ -930,7 +1088,7 @@ def _cmd_map(args: argparse.Namespace) -> int:  # pylint: disable=too-many-branc
             count = _write_json(
                 results,
                 out,
-                max_rows=max_materialized_rows,
+                max_rows=max_rows,
                 keep_unmapped=args.keep_unmapped,
             )
 
@@ -948,12 +1106,15 @@ def _cmd_map(args: argparse.Namespace) -> int:  # pylint: disable=too-many-branc
             stats.dropped_headers,
             "pass --keep-unmapped to carry them through",
         )
+        if stats.dropped_headers:
+            _report_missing_fuzzy()
     _summarize_columns(
         "low-confidence column mapping(s)",
         stats.low_confidence,
         "review these, then pin them with --override HEADER=field or raise "
         "--min-confidence",
     )
+    _report_value_warnings(stats.value_warnings)
     _report_extra_cells(args.input, read_stats)
 
     where = args.output or "stdout"
@@ -978,7 +1139,8 @@ def _cmd_profile(args: argparse.Namespace) -> int:
     mapper = _build_mapper(args)
     in_fmt = _detect_format(args.input, args.in_format)
     read_stats = _ReadStats()
-    rows = _read_rows(
+    failures: list[_RowFailure] = []
+    items = _read_row_items(
         args.input,
         in_fmt,
         mapper=mapper,
@@ -987,8 +1149,16 @@ def _cmd_profile(args: argparse.Namespace) -> int:
         delimiter=args.delimiter,
         read_stats=read_stats,
     )
+
+    def rows() -> Iterator[dict[str, Any]]:
+        for item in items:
+            if isinstance(item, _RowFailure):
+                failures.append(item)
+            else:
+                yield item.data
+
     profile = mapper.profile(
-        rows,
+        rows(),
         max_rows=_optional_limit(args.max_rows),
         extract_embedded_phones=args.embedded_phones,
         normalize=not args.no_normalize,
@@ -998,7 +1168,17 @@ def _cmd_profile(args: argparse.Namespace) -> int:
         sys.stdout.write("\n")
     else:
         print(profile.explain())
+    if profile.unmapped_counts:
+        _report_missing_fuzzy()
     _report_extra_cells(args.input, read_stats)
+    if failures:
+        first = failures[0]
+        print(
+            f"warning: {len(failures)} malformed row(s) were left out of this "
+            f"profile; the first is row {first.row_number}: {first.error}",
+            file=sys.stderr,
+        )
+        return EXIT_PARTIAL
     return 0
 
 
@@ -1060,7 +1240,11 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_map = sub.add_parser("map", help="Map a CSV/JSON/JSONL file to canonical fields")
     p_map.add_argument("input", help="Input file (.csv, .json, or .jsonl)")
-    p_map.add_argument("-o", "--output", help="Output file (default: stdout)")
+    p_map.add_argument(
+        "-o",
+        "--output",
+        help="Output file (default: stdout); a .tsv file is written tab-separated",
+    )
     p_map.add_argument(
         "--format",
         choices=["auto", "csv", "json", "jsonl"],
@@ -1075,7 +1259,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Input format (default: infer from the input file extension)",
     )
     p_map.add_argument(
-        "--region", default=None, help="Default phone region (ISO-3166 alpha-2)"
+        "--region", type=_region_arg, help="Default phone region (ISO-3166 alpha-2)"
     )
     p_map.add_argument(
         "--languages", help="Comma-separated i18n language codes (cached)"
@@ -1117,10 +1301,10 @@ def _build_parser() -> argparse.ArgumentParser:
     p_map.add_argument(
         "--max-materialized-rows",
         type=_non_negative_int,
-        default=DEFAULT_MAX_MATERIALIZED_ROWS,
+        default=0,
         help=(
-            "Maximum rows to materialize for JSON/CSV output; use 0 to disable "
-            f"(default: {DEFAULT_MAX_MATERIALIZED_ROWS})"
+            "Stop with an error when JSON/CSV output would hold more rows than "
+            "this; 0 means no limit (default: 0)"
         ),
     )
     p_map.add_argument(
@@ -1198,7 +1382,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_ex.add_argument(
         "--value", help="An example cell value (enables shape heuristics)"
     )
-    p_ex.add_argument("--region", default="US", help="Default phone region")
+    p_ex.add_argument(
+        "--region", type=_region_arg, default="US", help="Default phone region"
+    )
     p_ex.add_argument(
         "--languages", help="Comma-separated i18n language codes (cached)"
     )
@@ -1223,7 +1409,10 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Input format (default: infer from the input file extension)",
     )
     p_profile.add_argument(
-        "--region", default="US", help="Default phone region (ISO-3166 alpha-2)"
+        "--region",
+        type=_region_arg,
+        default="US",
+        help="Default phone region (ISO-3166 alpha-2)",
     )
     p_profile.add_argument(
         "--languages", help="Comma-separated i18n language codes (cached)"
@@ -1279,6 +1468,52 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+class _Terminated(BaseException):
+    """SIGTERM, raised where the run is so that its temp files are removed."""
+
+
+def _stopped_by(exc: BaseException | None) -> int | None:
+    """Exit code when a signal is what ended the run, else ``None``.
+
+    Follows the cause: Python 3.11 and older turn an interrupt that lands while
+    a module defines its classes (a late import) into a ``RuntimeError``.
+    """
+    while exc is not None:
+        if isinstance(exc, KeyboardInterrupt):
+            return EXIT_INTERRUPTED
+        if isinstance(exc, _Terminated):
+            return EXIT_TERMINATED
+        exc = exc.__cause__
+    return None
+
+
+@contextlib.contextmanager
+def _terminate_cleanly() -> Iterator[None]:
+    """Unwind on SIGTERM instead of dying with temp files of contact data left.
+
+    So too for Ctrl+Break on Windows.  Only for as long as a command runs, and
+    only when nobody else handles the signal; a caller that runs ``main`` on
+    another thread cannot set one.
+    """
+
+    def stop(_signum: int, _frame: Any) -> None:
+        raise _Terminated
+
+    ours: list[int] = []
+    for name in ("SIGTERM", "SIGBREAK"):
+        number = getattr(signal, name, None)
+        if number is None or signal.getsignal(number) is not signal.SIG_DFL:
+            continue
+        with contextlib.suppress(ValueError):
+            signal.signal(number, stop)
+            ours.append(number)
+    try:
+        yield
+    finally:
+        for number in ours:
+            signal.signal(number, signal.SIG_DFL)
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point.  Returns a process exit code."""
     # Force UTF-8 on stdout/stderr so non-ASCII names don't crash on consoles
@@ -1291,15 +1526,24 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = _build_parser()
     args = parser.parse_args(argv)
+    field_limit = csv.field_size_limit(CSV_FIELD_LIMIT)
     try:
-        return cast_int(args.func(args))
+        with _terminate_cleanly():
+            return cast_int(args.func(args))
     except (RolodexterError, OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    except Exception as exc:
+    except (Exception, KeyboardInterrupt, _Terminated) as exc:
+        stopped = _stopped_by(exc)
+        if stopped is not None:
+            word = "interrupted" if stopped == EXIT_INTERRUPTED else "terminated"
+            print(f"error: {word}", file=sys.stderr)
+            return stopped
         # A bug, not bad input: one clear line instead of a traceback.
         print(f"error: internal error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
+    finally:
+        csv.field_size_limit(field_limit)
 
 
 def cast_int(value: object) -> int:

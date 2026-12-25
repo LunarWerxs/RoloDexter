@@ -7,12 +7,14 @@ canonical field crossed with a broad value list, header variants, phone
 functions across regions, result helpers, and all 40 generated languages -
 through both implementations and diffs the results.
 
-It is not wired into CI.  Some divergences are inherited rather than fixable:
-the two packages wrap different phone libraries (``phonenumbers`` vs
-``libphonenumber-js``), which disagree on inputs that are not phone numbers.
-Those live in ``parity_sweep_baseline.json`` so that a *new* divergence still
-fails the run.  Read the baseline as a list of accepted differences - shrinking
-it is progress; growing it needs a reason in the commit message.
+CI and the release job run it (``npm run check:sweep``).  Some divergences are
+inherited rather than fixable: the two packages wrap different phone libraries
+(``phonenumbers`` vs ``libphonenumber-js``), which disagree on inputs that are
+not phone numbers.  Those live in ``parity_sweep_baseline.json`` so that a *new*
+divergence still fails the run.  Read the baseline as a list of accepted
+differences - shrinking it is progress; growing it needs a reason in the commit
+message.  A difference on a VALID phone number cannot be accepted that way: it
+always fails the run.
 
     python scripts/parity_sweep.py                    # fails on new divergence
     python scripts/parity_sweep.py --update-baseline  # after a deliberate change
@@ -619,6 +621,10 @@ def _node() -> str:
 # ── Classification ────────────────────────────────────────────────────
 
 PHONE_LIBS = "phone libraries disagree on inputs that are not phone numbers"
+# Everything in a phone field used to get the label above unchecked, which hid
+# two real defects (a lower-case region, a label before the number) among 176
+# accepted cases whose input Python's library finds valid.
+PHONE_VALID = "phone: the packages differ on a VALID number"
 # Name divergences are split three ways because one label ("name casing
 # rules") hid three different causes, one of which was a decision waiting to
 # be taken.  It was taken in 2.12.0 - both packages now keep a deliberate
@@ -651,6 +657,7 @@ OTHER = "other"
 # Every label classify() can return. Keep this in step with classify().
 CATEGORIES = (
     PHONE_LIBS,
+    PHONE_VALID,
     NAME_INNER_CAPITAL,
     NAME_UNICODE,
     NAME_NOT_A_NAME,
@@ -669,9 +676,21 @@ def _has_inner_capital(value: str) -> bool:
     )
 
 
+def _classify_phone(item: dict[str, Any]) -> str:
+    """Tell a difference on a real phone number from one on anything else."""
+    value = item.get("value", item.get("a"))
+    region = item.get("default_region", item.get("region"))
+    if not isinstance(value, str):
+        return PHONE_LIBS
+    try:
+        return PHONE_VALID if r.is_valid(value, region) else PHONE_LIBS
+    except Exception:  # an odd region or value: not a phone number either way
+        return PHONE_LIBS
+
+
 def classify(section: str, item: dict[str, Any]) -> str:
     if section == "phones":
-        return PHONE_LIBS
+        return _classify_phone(item)
     if section == "schemas":
         return FUZZY
     if section == "normalize":
@@ -681,7 +700,7 @@ def classify(section: str, item: dict[str, Any]) -> str:
         if chr(0xFEFF) in json.dumps(item, ensure_ascii=False):
             return BOM
         if item["field"] in PHONE_FIELDS:
-            return PHONE_LIBS
+            return _classify_phone(item)
         if item["field"] in NAME_FIELDS:
             value = item["value"] if isinstance(item["value"], str) else ""
             if _has_inner_capital(value):
@@ -1081,15 +1100,23 @@ def main() -> int:
     if diverging is None:
         return 2
 
+    # Never acceptable, so left out of a new baseline and ignored in an old one.
+    unacceptable = {
+        entry
+        for entry in diverging
+        if classify(*index[entry.split("/", 1)[1]]) == PHONE_VALID
+    }
     if args.update_baseline:
-        _write_baseline(diverging)
-        return 0
+        _write_baseline([entry for entry in diverging if entry not in unacceptable])
+        for entry in sorted(unacceptable):
+            print(f"  NOT accepted, a valid phone number: {entry}")
+        return 1 if unacceptable else 0
 
     accepted = (
         set(json.loads(BASELINE.read_text(encoding="utf-8"))["cases"])
         if BASELINE.exists()
         else set()
-    )
+    ) - unacceptable
     new = sorted(set(diverging) - accepted)
     fixed = sorted(accepted - set(diverging))
     total = sum(len(items) for items in corpus.values())

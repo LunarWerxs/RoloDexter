@@ -446,6 +446,70 @@ def main() -> int:
             "Name,Email\nAda,a@example.com,X,Y\n", encoding="utf-8"
         )
 
+        # Audit 2026-12: warnings, regions, repeated headers, .tsv output,
+        # malformed rows, Excel files and side files that clash.
+        dirty_csv = tmp / "dirty.csv"
+        dirty_csv.write_text(
+            "Email,Phone,Birthday,Notes\nnope,020 7946 0958,03/04/2024,"
+            + "x" * 140_000
+            + "\n",
+            encoding="utf-8",
+        )
+        repeat_csv = tmp / "repeat.csv"
+        repeat_csv.write_text(
+            "Address,Address,Email,Email__2,Email,Labels\n"
+            "1 Main,9 Lake,a@x.co,b@x.co,c@x.co,* myContacts ::: VIP\n",
+            encoding="utf-8",
+        )
+        excel_csv = tmp / "excel.csv"
+        excel_csv.write_bytes(b"PK\x03\x04\x81\xff")
+        shared_csv = tmp / "shared.csv"
+        shared_csv.write_text(
+            "Name,Email,Manager Email,Contact ID\nAda,a@x.co,boss@x.co,N/A\n"
+            "Bob,b@x.co,boss@x.co,N/A\n",
+            encoding="utf-8",
+        )
+        uk_plan = tmp / "uk_plan.json"
+        uk_plan.write_text(
+            '{"schema_version": 1, "default_region": "UK", "columns": {}}',
+            encoding="utf-8",
+        )
+        side = str(tmp / "side.jsonl")
+        for case_id, argv in (
+            ("map_value_warnings", ["map", dirty_csv, "--languages", "es,xx"]),
+            ("map_region_lower_case", ["map", dirty_csv, "--region", "gb"]),
+            ("map_region_unknown", ["map", dirty_csv, "--region", "UK"]),
+            ("map_region_nonsense", ["map", dirty_csv, "--region", "ZZ"]),
+            ("explain_region_unknown", ["explain", "Fax", "--region", "usa"]),
+            ("explain_languages", ["explain", "Fax", "--languages", "xx"]),
+            ("map_plan_region_unknown", ["map", repeat_csv, "--schema-in", uk_plan]),
+            ("map_repeated_headers", ["map", repeat_csv]),
+            ("map_repeated_headers_csv", ["map", repeat_csv, "--format", "csv"]),
+            ("map_dedupe_shared_manager", ["map", shared_csv, "--dedupe"]),
+            ("map_excel", ["map", excel_csv]),
+            ("profile_excel", ["profile", excel_csv]),
+            ("profile_bad_rows", ["profile", bad_jsonl, "--json"]),
+            ("map_schema_over_input", ["map", repeat_csv, "--schema-out", repeat_csv]),
+            (
+                "map_schema_over_duplicates",
+                [
+                    "map",
+                    repeat_csv,
+                    "--dedupe",
+                    "--duplicates-output",
+                    side,
+                    "--schema-out",
+                    side,
+                ],
+            ),
+            (
+                "map_row_limit_csv",
+                ["map", limit_jsonl, "--format", "csv", "--max-materialized-rows", "1"],
+            ),
+        ):
+            arguments = [str(argument) for argument in argv]
+            cases.append((case_id, [*PY, *arguments], [*JS, *arguments]))
+
         cases += [
             (
                 "profile_csv",
@@ -673,6 +737,14 @@ def main() -> int:
             [*PY, "map", str(contacts_csv), "--format", "csv", "-o", str(out_csv)],
             [*JS, "map", str(contacts_csv), "--format", "csv", "-o", str(out_csv)],
             [out_csv],
+        )
+
+        out_tsv = tmp / "out.tsv"
+        run_with_file_bytes(
+            "map_tsv_file_bytes",
+            [*PY, "map", str(repeat_csv), "-o", str(out_tsv)],
+            [*JS, "map", str(repeat_csv), "-o", str(out_tsv)],
+            [out_tsv],
         )
 
         dups_out = tmp / "dups.jsonl"

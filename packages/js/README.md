@@ -223,7 +223,7 @@ rolodexter fields            List all canonical fields
 | Flag | Default | What it does |
 | --- | --- | --- |
 | `-o, --output <path>` | stdout | Where to write results |
-| `--format {auto,csv,json,jsonl}` | from `-o`, else `json` | Output format |
+| `--format {auto,csv,json,jsonl}` | from `-o`, else `json` | Output format; `-o out.tsv` writes tab-separated CSV |
 | `--in-format {auto,csv,json,jsonl}` | from input extension | Input format |
 | `--region <code>` | `US` | Default phone region, ISO-3166 alpha-2 |
 | `--languages <codes>` | none | Comma-separated cached language codes |
@@ -233,7 +233,7 @@ rolodexter fields            List all canonical fields
 | `--embedded-phones` | off | Also pull phone numbers out of free-text values |
 | `--on-error {fail,skip,quarantine}` | `fail` | How to handle a row that will not parse |
 | `--quarantine-output <path>` | `<input>.quarantine.jsonl` | Where quarantined rows land |
-| `--max-materialized-rows <n>` | `100000` | Row cap for JSON/CSV output, `0` disables |
+| `--max-materialized-rows <n>` | no limit | Stop with an error when JSON/CSV output would pass this many rows |
 | `--max-json-input-bytes <n>` | `52428800` | Read cap for non-streaming JSON input, `0` disables |
 | `--encoding <name>` | `utf-8` | Input encoding: `utf-8`, `utf-8-sig`, `utf-16`, `latin-1`, `cp1252`; a file that does not decode stops with an error |
 | `--delimiter <char>` | sniffed | CSV delimiter; without it `.tsv` means tab and the header line is sniffed for `,` `;` tab `\|` |
@@ -246,8 +246,11 @@ rolodexter fields            List all canonical fields
 
 `profile` takes the same input flags (`--encoding`, `--delimiter`,
 `--max-json-input-bytes`, `--max-rows`). For safety, the quarantine and
-duplicates destinations must differ from the input, the mapped output and
-each other.
+duplicates destinations and the `--schema-out` file must differ from the input,
+the mapped output and each other.
+
+`map` ends with a count of the phone numbers, emails and dates it could not
+clean, so a wrong `--region` shows up at once.
 
 JSON numbers above 2^53 (64-bit ids such as Discord or Twitter ids in
 `source_id`) are rounded by JavaScript's own JSON parser before RoloDexter
@@ -299,8 +302,9 @@ That input file's headers were `FNAME`, `MobilePhone`, `Organization 1 - Name`, 
 | --- | --- |
 | `0` | Success, or `-h`/`--help` |
 | `1` | Runtime error: unreadable file, malformed JSON, `--min-confidence` out of range |
-| `2` | Usage error: bad, missing, or unrecognized arguments |
+| `2` | Usage error (bad, missing, or unrecognized arguments), or some rows were left out |
 | `120` | Broken pipe, e.g. piping into `head` |
+| `130` / `143` | Stopped with Ctrl+C / terminated |
 
 ## 🗂️ The canonical schema
 

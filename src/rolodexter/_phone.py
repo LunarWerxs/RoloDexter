@@ -128,6 +128,33 @@ _TEL_EXT_RE = re.compile(r";ext=(\d+)", re.IGNORECASE)
 _TEL_PARAMS_RE = re.compile(r";[a-z\-]+=.*$", re.IGNORECASE)
 
 
+def _region(default_region: str | None) -> str | None:
+    """*default_region* as libphonenumber spells it: ``gb`` means ``GB``."""
+    return default_region.upper() if isinstance(default_region, str) else default_region
+
+
+def region_problem(default_region: str | None) -> str | None:
+    """Say what is wrong with a region code, or ``None`` when it is usable.
+
+    libphonenumber treats an unknown region as no region at all, so a
+    plausible slip (``UK`` for ``GB``) would leave every national-format
+    number uncleaned without a word.  No region (``None`` or ``""``) is a
+    choice, not a mistake.
+
+    .. versionadded:: 3.1.0
+    """
+    if not default_region or _region(default_region) in _pn.SUPPORTED_REGIONS:
+        return None
+    from ._geo import CountryNormalizer
+
+    meant = CountryNormalizer.normalize(default_region)
+    if meant in _pn.SUPPORTED_REGIONS:
+        hint = f"did you mean {meant}?"
+    else:
+        hint = "expected an ISO-3166 alpha-2 code such as US or GB"
+    return f"unknown region {default_region!r} ({hint})"
+
+
 def _wrap(pn_obj: _pn.PhoneNumber, raw: str) -> PhoneNumber:
     """Wrap a ``phonenumbers.PhoneNumber`` into our ``PhoneNumber``."""
     cc = pn_obj.country_code or 0
@@ -188,6 +215,7 @@ def parse(raw: str, default_region: str | None = None) -> PhoneNumber | None:
     if not raw or not isinstance(raw, str):
         return None
 
+    default_region = _region(default_region)
     text = raw.strip()
     if not text:
         return None
@@ -295,11 +323,18 @@ def is_number_match(
     - ``NOT_A_NUMBER``: one or both couldn't be parsed
     """
 
+    default_region = _region(default_region)
+
     def _resolve(x: str | PhoneNumber) -> _pn.PhoneNumber | str:
         if isinstance(x, PhoneNumber):
             if x._pn_obj is not None:
                 return x._pn_obj
             return x.e164
+        if _DIALOUT_RE.match(x.strip()):
+            # "0044 20 ..." is "+44 20 ..." here as it is to parse().
+            dialed = parse(x, default_region)
+            if dialed is not None and dialed._pn_obj is not None:
+                return dialed._pn_obj
         if default_region is not None:
             try:
                 return _pn.parse(x, default_region)
@@ -369,7 +404,7 @@ class PhoneNumberMatcher:
         max_matches: int | None = None,
     ):
         self._text = text
-        self._region = default_region
+        self._region = _region(default_region)
         self._max_matches = None if max_matches is None else max(0, max_matches)
         self._matches: list[PhoneNumberMatch] | None = None
 

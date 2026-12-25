@@ -9,13 +9,17 @@ cycle.
 
 from __future__ import annotations
 
+import math
 import threading
 import warnings as _warnings
 from collections import Counter, OrderedDict
 from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import replace
 from typing import Any, cast
 
+from . import _phone
 from ._models import (
+    _IDENTITY_VALUE_FIELDS,
     CanonicalField,
     FieldMatch,
     MappingProfile,
@@ -49,6 +53,11 @@ DEFAULT_HEADER_CACHE_MAX_SIZE: int = 4096
 # the header cache can be read without holding the lock across matching.
 _CACHE_MISS: Any = object()
 
+# Strategies that read the cell instead of the header.  What they find may be
+# somebody else's (a manager's email, a number quoted in a note), so it never
+# becomes an identity key.
+_GUESS_STRATEGIES: frozenset[str] = frozenset({"heuristic", "embedded_phone"})
+
 
 def _service_deprecation_message(name: str) -> str:
     """Text of the deprecation warning for the ignored *name* argument.
@@ -76,37 +85,65 @@ def _merge(target: dict[str, Any], key: str, value: Any) -> None:
        Blank values (``None`` or whitespace-only) never join a collision: an
        export with two columns for one field and only one of them filled in
        yields the value, not ``["value", ""]``.
+    .. versionchanged:: 3.1.0
+       The caller's own lists are copied, never appended to.  NaN (an empty
+       cell in pandas) counts as blank, and blanks stay out of the list
+       fields and out of merged lists too.  Two lists merge into one flat list.
     """
-    if key in _LIST_FIELDS:
-        if key not in target:
-            target[key] = list(value) if isinstance(value, list) else value
-            return
-        incoming = value if isinstance(value, list) else [value]
-        existing = target[key] if isinstance(target[key], list) else [target[key]]
-        merged = list(existing)
-        for item in incoming:
-            if item not in merged:
-                merged.append(item)
-        target[key] = merged
-        return
-
     if key not in target:
-        target[key] = value
+        target[key] = list(value) if isinstance(value, list) else value
         return
     # An empty cell carries no information, so it must not turn a good value
     # into a two-element list. This shows up whenever an export has two columns
     # meaning the same field and only one is filled in.
-    if value is None or (isinstance(value, str) and not value.strip()):
+    incoming = [
+        item
+        for item in (value if isinstance(value, list) else [value])
+        if not _is_blank(item)
+    ]
+    if not incoming:
         return
     existing = target[key]
-    if existing is None or (isinstance(existing, str) and not existing.strip()):
-        target[key] = value
+    if not isinstance(existing, list) and _is_blank(existing):
+        target[key] = (
+            incoming if key in _LIST_FIELDS or isinstance(value, list) else value
+        )
         return
-    if isinstance(existing, list):
-        if value not in existing:
-            existing.append(value)
-    elif existing != value:
-        target[key] = [existing, value]
+    merged = [
+        item
+        for item in (existing if isinstance(existing, list) else [existing])
+        if not _is_blank(item)
+    ]
+    for item in incoming:
+        if item not in merged:
+            merged.append(item)
+    if key in _LIST_FIELDS or isinstance(existing, list) or len(merged) > 1:
+        target[key] = merged
+
+
+def _is_blank(value: Any) -> bool:
+    """True for a cell that holds nothing: ``None``, blank text or NaN."""
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    return isinstance(value, float) and math.isnan(value)
+
+
+def _cell_values(canonical: str, value: Any) -> list[Any]:
+    """Split a Google Contacts multi-value cell into its values.
+
+    Google writes several values of one kind into one cell, joined by
+    ``" ::: "`` (``212-555-0101 ::: 212-555-0102``).  Cleaned whole, such a
+    cell is neither a phone nor an email.  Every other cell is one value.
+    """
+    if (
+        isinstance(value, str)
+        and ":::" in value
+        and (canonical == "email" or canonical in _PHONE_FIELDS)
+    ):
+        return [part.strip() for part in value.split(":::") if part.strip()] or [value]
+    return [value]
 
 
 class ContactMapper:
@@ -148,6 +185,13 @@ class ContactMapper:
         )
         self._normalize = normalize
         self._default_region = default_region
+        problem = _phone.region_problem(default_region)
+        if problem is not None:
+            logger.warning(
+                "%s; phone numbers written without a country code will not be "
+                "normalized",
+                problem,
+            )
         self._strict = strict
         self._confidence_threshold = _validate_confidence_threshold(
             confidence_threshold
@@ -170,6 +214,13 @@ class ContactMapper:
             target
             for target in (overrides if isinstance(overrides, dict) else {}).values()
             if isinstance(target, str)
+        )
+        # The headers those overrides name, in the form the alias index keeps.
+        # An override outranks a saved plan (see seed_header_cache).
+        self._override_headers: frozenset[str] = frozenset(
+            alias.lower().strip()
+            for alias in (overrides if isinstance(overrides, dict) else {})
+            if isinstance(alias, str)
         )
 
         if strategies is not None:
@@ -208,6 +259,8 @@ class ContactMapper:
         # Kept apart from the LRU cache and checked first, so a plan survives
         # header_cache_max_size=0, clear_cache() and eviction.
         self._seeded_headers: dict[str, FieldMatch] = {}
+        # row key -> the column name it stands for (see _alias_headers).
+        self._header_aliases: dict[str, str] = {}
 
     @staticmethod
     def _unknown(header: str) -> FieldMatch:
@@ -315,6 +368,11 @@ class ContactMapper:
         seeded = self._seeded_headers.get(header)
         if seeded is not None:
             return seeded
+        if self._header_aliases:
+            source = self._header_aliases.get(header)
+            if source is not None and not self._is_overridden(header):
+                match = self._resolve(source, value, region)
+                return replace(match, original=header)
         with self._header_cache_lock:
             cached = self._header_cache.get(header, _CACHE_MISS)
             if cached is not _CACHE_MISS:
@@ -349,6 +407,20 @@ class ContactMapper:
                 return result
         return self._unknown(header)
 
+    def _is_overridden(self, header: str) -> bool:
+        """True when a caller override names *header* itself."""
+        return header.lower().strip() in self._override_headers
+
+    def _alias_headers(self, aliases: dict[str, str]) -> None:
+        """Resolve each key of *aliases* as if it were the header it maps to.
+
+        A row cannot hold one key twice, so the CLI stores the second
+        ``Address`` column of a file under ``Address__2``.  That name is only a
+        key: read as a header it means "address line 2".  A saved plan or an
+        override that names the key itself still wins.
+        """
+        self._header_aliases.update(aliases)
+
     def seed_header_cache(self, matches: dict[str, FieldMatch]) -> None:
         """Pre-load header verdicts so they win over live resolution.
 
@@ -364,15 +436,20 @@ class ContactMapper:
         Seeded verdicts are held apart from the size-limited header cache and
         are checked before it, so they survive ``header_cache_max_size=0``,
         :meth:`clear_cache` and eviction.  Seeding the same header again
-        replaces its verdict.
+        replaces its verdict.  A header named by one of this mapper's
+        *overrides* is not seeded: the override is the later, explicit word.
 
         .. versionadded:: 2.11.0
         .. versionchanged:: 2.14.0
            Seeded verdicts no longer live in the evictable header cache.
+        .. versionchanged:: 3.1.0
+           An override wins over a seeded verdict.
         """
         with self._header_cache_lock:
             for header, match in matches.items():
-                if match.canonical == CanonicalField.UNKNOWN.value:
+                if match.canonical == CanonicalField.UNKNOWN.value or (
+                    self._is_overridden(header)
+                ):
                     self._seeded_headers.pop(header, None)
                     continue
                 self._seeded_headers[header] = match
@@ -500,6 +577,10 @@ class ContactMapper:
             )
             for key in collisions
         ]
+        # What the header-matched email and phone columns held, kept only to
+        # tell those values from guessed ones (MappingResult.get_identity_keys).
+        named_values: list[tuple[str, Any]] = []
+        guessed_fields: set[str] = set()
 
         for raw_key, value in flat.items():
             if raw_key is None:
@@ -523,24 +604,32 @@ class ContactMapper:
             matches.append(match)
 
             if match.is_matched:
-                if do_normalize:
-                    final = normalize_value(
-                        match.canonical, value, default_region=region
-                    )
-                    # Surface silent degradation: a phone that didn't reach
-                    # E.164, or an "email" that isn't shaped like one.
-                    warnings.extend(value_warnings(key, match.canonical, final))
-                else:
-                    final = value
-                _merge(normalized, match.canonical, final)
+                canonical = match.canonical
+                for cell in _cell_values(canonical, value) if do_normalize else [value]:
+                    if do_normalize:
+                        final = normalize_value(canonical, cell, default_region=region)
+                        # Surface silent degradation: a phone that didn't reach
+                        # E.164, or an "email" that isn't shaped like one.
+                        warnings.extend(value_warnings(key, canonical, final))
+                    else:
+                        final = cell
+                    _merge(normalized, canonical, final)
+                    if canonical in _IDENTITY_VALUE_FIELDS:
+                        if match.strategy in _GUESS_STRATEGIES:
+                            guessed_fields.add(canonical)
+                        else:
+                            named_values.append((canonical, final))
             else:
                 unmapped[key] = value
 
         # ── Embedded phone extraction (opt-in) ─────────────────────
         if extract_embedded_phones:
+            columns = len(matches)
             self._extract_embedded_phones(
                 normalized, unmapped, matches, warnings, region
             )
+            if len(matches) > columns:
+                guessed_fields.add("phone")
 
         if warnings:
             # Log and raise header + category only; the values stay on
@@ -552,12 +641,19 @@ class ContactMapper:
             if is_strict:
                 raise NormalizationError("; ".join(log_lines))
 
-        return MappingResult(
+        result = MappingResult(
             normalized=normalized,
             unmapped=unmapped,
             field_matches=tuple(matches),
             warnings=tuple(warnings),
         )
+        if guessed_fields:
+            named: dict[str, Any] = {field: None for field in guessed_fields}
+            for field, held in named_values:
+                if field in named:
+                    _merge(named, field, held)
+            object.__setattr__(result, "_named_values", named)
+        return result
 
     @staticmethod
     def _extract_embedded_phones(
@@ -577,7 +673,6 @@ class ContactMapper:
         .. versionadded:: 2.6.0
         .. versionchanged:: 2.7.0 Honours *default_region*.
         """
-        from . import _phone
 
         def candidates() -> Iterator[tuple[str, str]]:
             for key, val in unmapped.items():

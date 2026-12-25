@@ -39,6 +39,8 @@ export interface Tables {
     readonly company: readonly string[];
     readonly vendor: readonly string[];
     readonly address_context: readonly string[];
+    readonly abbreviated_context: readonly string[];
+    readonly other_person: readonly string[];
   };
   readonly header_hints: {
     readonly phone: readonly string[];
@@ -47,7 +49,15 @@ export interface Tables {
     readonly birthday: readonly string[];
     readonly birthday_phrases: readonly string[];
     readonly reference_suffixes: readonly string[];
+    readonly phonetic_prefixes: readonly string[];
+    readonly non_postal_address: readonly string[];
+    readonly value_kinds: Readonly<Record<string, readonly string[]>>;
+    readonly negated_words: readonly string[];
+    readonly negated_prefixes: readonly string[];
+    readonly negated_fields: readonly string[];
+    readonly other_channels: readonly string[];
   };
+  readonly placeholder_ids: readonly string[];
   readonly value_properties: readonly string[];
   readonly qualifier_tails: readonly (readonly string[])[];
   readonly social_urls: readonly SocialUrlDef[];

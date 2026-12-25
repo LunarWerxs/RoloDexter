@@ -1,0 +1,654 @@
+{
+ "_comment": "Cases from the December 2026 audit. Python and npm must both give exactly these results (tests/test_audit_holistic.py, packages/js/test/audit_holistic.test.ts).",
+ "headers": {
+  "Asst. Phone": "unknown",
+  "Emerg. Phone": "unknown",
+  "Dept. Phone": "unknown",
+  "Mgr. Email": "unknown",
+  "Spouse. Email": "unknown",
+  "Alt. Phone": "phone",
+  "Mob. Phone": "phone",
+  "Pers. Email": "email",
+  "Bus. Phone": "phone",
+  "Res. Phone": "phone",
+  "St. Address": "address_line1",
+  "manager.email": "unknown",
+  "Owner.Name": "unknown",
+  "CreatedBy.Email": "unknown",
+  "ReportsTo.Phone": "unknown",
+  "Account.Name": "company",
+  "companies.name": "company",
+  "fields.last_name": "last_name",
+  "Contact.Email": "email",
+  "Created By": "unknown",
+  "Last Modified By": "unknown",
+  "Company Phone": "unknown",
+  "Company State": "unknown",
+  "IMAddress": "unknown",
+  "Mac Address": "unknown",
+  "IP Address": "metadata",
+  "Web Address": "website",
+  "Phonetic First Name": "unknown",
+  "Emial": "email",
+  "Frist Name": "first_name",
+  "Mobile Phnoe": "phone",
+  "Compnay": "company",
+  "Other Street": "address_line1",
+  "Other Street 2": "address_line2",
+  "Other City": "city",
+  "Created Date": "created_at",
+  "Email Opt In": "subscribed",
+  "Email Opt-In": "subscribed",
+  "Opt In": "subscribed",
+  "Opt-In Email": "subscribed",
+  "Email OptIn": "subscribed",
+  "Newsletter Opt In": "subscribed",
+  "SMS Opt In": "unknown",
+  "Marketing Opt In": "subscribed",
+  "Email Opted In": "subscribed",
+  "Email Opt In Status": "unknown",
+  "Opted In": "subscribed",
+  "Opt In Date": "created_at",
+  "Email Opt In Date": "unknown",
+  "Has Opted In To Email": "unknown",
+  "optin": "subscribed",
+  "email_opt_in": "subscribed",
+  "Emails Opt In": "subscribed",
+  "Double Opt In": "subscribed",
+  "Email Opt Out": "email_opt_out",
+  "Email Optout": "email_opt_out",
+  "Emial Opt Out": "email_opt_out",
+  "SMS Opt Out": "unknown",
+  "Email Opted Out": "email_opt_out",
+  "Marketing Opt Out": "email_opt_out",
+  "Marketing Optout": "email_opt_out",
+  "Newsletter Opt Out": "email_opt_out",
+  "Double Opt Out": "unknown",
+  "Opted Out": "email_opt_out",
+  "Opt Out": "email_opt_out",
+  "optout": "email_opt_out",
+  "Opt-Out": "email_opt_out",
+  "Not Subscribed": "email_opt_out",
+  "Unsubscribed": "email_opt_out",
+  "Is Unsubscribed": "email_opt_out",
+  "Non Subscribed": "email_opt_out",
+  "Unsubscribe Status": "unknown",
+  "Unsubscribe": "email_opt_out",
+  "Un-subscribed": "email_opt_out",
+  "Is Not Subscribed": "email_opt_out",
+  "Email Unsubscribed": "email_opt_out",
+  "Newsletter Unsubscribed": "unknown",
+  "Subscription Opt Out": "unknown",
+  "Do Not Email": "email_opt_out",
+  "Do Not Contact": "unknown",
+  "Do Not Call": "unknown",
+  "Email Allowed": "unknown",
+  "Email Permission": "unknown",
+  "Can Email": "unknown",
+  "OK to Email": "unknown",
+  "Not Verified": "unknown",
+  "Unverified": "unknown",
+  "Email Unverified": "unknown",
+  "Is Unverified": "unknown",
+  "Unconfirmed": "unknown",
+  "Email Not Verified": "unknown",
+  "No Newsletter": "unknown",
+  "No Marketing": "unknown",
+  "Opted Out Of Email": "unknown",
+  "Email Opt Out Date": "unknown",
+  "Unsubscribed Date": "unknown",
+  "Subscribed Date": "unknown",
+  "Consent Withdrawn": "unknown",
+  "Marketing Consent Withdrawn": "unknown",
+  "Email Consent Revoked": "unknown",
+  "Inactive Subscriber": "unknown",
+  "Marketing Opt-Out": "email_opt_out",
+  "SMS Marketing Opt Out": "unknown",
+  "Communication Opt Out": "unknown",
+  "Marketing Unsubscribed": "email_opt_out",
+  "Email Opt-out": "email_opt_out",
+  "Email Unsubscribe": "email_opt_out",
+  "Invalidated": "unknown",
+  "Suppressed": "unknown",
+  "Email Bounced": "unknown",
+  "Unsubscirbed": "email_opt_out",
+  "DoNotEmail": "email_opt_out",
+  "IsVerified": "verified",
+  "Email Verifed": "verified",
+  "Subscribd": "subscribed",
+  "emailVerified": "verified",
+  "Start Date": "unknown",
+  "Contact Date": "unknown",
+  "Creaetd Date": "created_at",
+  "Signup Date": "created_at",
+  "Phone Verified": "unknown",
+  "SMS Consent": "unknown",
+  "Text Opt In": "unknown",
+  "Email Verified": "verified",
+  "SMS Subscribed": "unknown",
+  "Call Opt Out": "unknown"
+ },
+ "rows": [
+  {
+   "name": "na id",
+   "row": {
+    "Contact ID": "N/A",
+    "Email": "a@x.com"
+   },
+   "normalized": {
+    "source_id": "N/A",
+    "email": "a@x.com"
+   },
+   "identity_keys": [
+    "email:a@x.com"
+   ],
+   "log": []
+  },
+  {
+   "name": "zero id",
+   "row": {
+    "Contact ID": 0,
+    "Phone": "000-000-0000"
+   },
+   "normalized": {
+    "source_id": 0,
+    "phone": "+10000000000"
+   },
+   "identity_keys": [],
+   "log": []
+  },
+  {
+   "name": "555",
+   "row": {
+    "Phone": "555-555-5555",
+    "Contact ID": "abc"
+   },
+   "normalized": {
+    "phone": "+15555555555",
+    "source_id": "abc"
+   },
+   "identity_keys": [
+    "source_id:abc"
+   ],
+   "log": []
+  },
+  {
+   "name": "123",
+   "row": {
+    "Phone": "123-456-7890"
+   },
+   "normalized": {
+    "phone": "+11234567890"
+   },
+   "identity_keys": [],
+   "log": []
+  },
+  {
+   "name": "corp",
+   "row": {
+    "Email": "a@x.com",
+    "Corporate Phone": "(212) 555-0100",
+    "Manager Email": "boss@x.com",
+    "Account Rep": "rep@x.com"
+   },
+   "normalized": {
+    "email": [
+     "a@x.com",
+     "boss@x.com",
+     "rep@x.com"
+    ],
+    "phone": "+12125550100"
+   },
+   "identity_keys": [
+    "email:a@x.com"
+   ],
+   "log": []
+  },
+  {
+   "name": "notes",
+   "row": {
+    "Phone": "212-555-0101",
+    "Email": "a@x.com",
+    "Notes": "ask our rep on 212-555-0199"
+   },
+   "call": {
+    "extract_embedded_phones": true
+   },
+   "normalized": {
+    "phone": [
+     "+12125550101",
+     "+12125550199"
+    ],
+    "email": "a@x.com",
+    "notes": "ask our rep on 212-555-0199"
+   },
+   "identity_keys": [
+    "email:a@x.com",
+    "phone:+12125550101"
+   ],
+   "log": []
+  },
+  {
+   "name": "merge list",
+   "row": {
+    "Email": [
+     "a@x.com"
+    ],
+    "E-mail": "b@x.com"
+   },
+   "normalized": {
+    "email": [
+     "a@x.com",
+     "b@x.com"
+    ]
+   },
+   "identity_keys": [
+    "email:a@x.com",
+    "email:b@x.com"
+   ],
+   "log": []
+  },
+  {
+   "name": "merge list2",
+   "row": {
+    "Email": "b@x.com",
+    "E-mail": [
+     "a@x.com",
+     "c@x.com"
+    ]
+   },
+   "normalized": {
+    "email": [
+     "b@x.com",
+     "a@x.com",
+     "c@x.com"
+    ]
+   },
+   "identity_keys": [
+    "email:b@x.com",
+    "email:a@x.com",
+    "email:c@x.com"
+   ],
+   "log": []
+  },
+  {
+   "name": "blank tags",
+   "row": {
+    "Tags": "",
+    "Labels": "vip"
+   },
+   "normalized": {
+    "tags": [
+     "vip"
+    ]
+   },
+   "identity_keys": [],
+   "log": []
+  },
+  {
+   "name": "blank only",
+   "row": {
+    "Tags": "",
+    "Email": ""
+   },
+   "normalized": {
+    "tags": "",
+    "email": ""
+   },
+   "identity_keys": [],
+   "log": []
+  },
+  {
+   "name": "google",
+   "row": {
+    "Labels": "* myContacts ::: Friends",
+    "Phone 1 - Value": "212-555-0101 ::: 212-555-0102",
+    "E-mail 1 - Value": "a@x.com ::: B@x.com"
+   },
+   "normalized": {
+    "tags": [
+     "* myContacts",
+     "Friends"
+    ],
+    "phone": [
+     "+12125550101",
+     "+12125550102"
+    ],
+    "email": [
+     "a@x.com",
+     "b@x.com"
+    ]
+   },
+   "identity_keys": [
+    "email:a@x.com",
+    "email:b@x.com",
+    "phone:+12125550101",
+    "phone:+12125550102"
+   ],
+   "log": []
+  },
+  {
+   "name": "google raw",
+   "opts": {
+    "normalize": false
+   },
+   "row": {
+    "Labels": "* myContacts ::: Friends",
+    "Phone 1 - Value": "212-555-0101 ::: 212-555-0102"
+   },
+   "normalized": {
+    "tags": "* myContacts ::: Friends",
+    "phone": "212-555-0101 ::: 212-555-0102"
+   },
+   "identity_keys": [],
+   "log": []
+  },
+  {
+   "name": "region gb",
+   "opts": {
+    "default_region": "gb"
+   },
+   "row": {
+    "Phone": "020 7946 0958"
+   },
+   "normalized": {
+    "phone": "+442079460958"
+   },
+   "identity_keys": [
+    "phone:+442079460958"
+   ],
+   "log": []
+  },
+  {
+   "name": "region UK",
+   "opts": {
+    "default_region": "UK"
+   },
+   "row": {
+    "Phone": "020 7946 0958"
+   },
+   "normalized": {
+    "phone": "020 7946 0958"
+   },
+   "identity_keys": [],
+   "log": [
+    "unknown region 'UK' (did you mean GB?); phone numbers written without a country code will not be normalized",
+    "'Phone': phone_normalization"
+   ]
+  },
+  {
+   "name": "region usa",
+   "opts": {
+    "default_region": "usa"
+   },
+   "row": {
+    "Phone": "020 7946 0958"
+   },
+   "normalized": {
+    "phone": "020 7946 0958"
+   },
+   "identity_keys": [],
+   "log": [
+    "unknown region 'usa' (did you mean US?); phone numbers written without a country code will not be normalized",
+    "'Phone': phone_normalization"
+   ]
+  },
+  {
+   "name": "region ZZ",
+   "opts": {
+    "default_region": "ZZ"
+   },
+   "row": {
+    "Phone": "020 7946 0958"
+   },
+   "normalized": {
+    "phone": "020 7946 0958"
+   },
+   "identity_keys": [],
+   "log": [
+    "unknown region 'ZZ' (expected an ISO-3166 alpha-2 code such as US or GB); phone numbers written without a country code will not be normalized",
+    "'Phone': phone_normalization"
+   ]
+  },
+  {
+   "name": "region none",
+   "opts": {
+    "default_region": null
+   },
+   "row": {
+    "Phone": "020 7946 0958"
+   },
+   "normalized": {
+    "phone": "020 7946 0958"
+   },
+   "identity_keys": [],
+   "log": [
+    "'Phone': phone_normalization"
+   ]
+  },
+  {
+   "name": "plan override",
+   "opts": {
+    "overrides": {
+     "Email": "notes"
+    }
+   },
+   "plan": {
+    "schema_version": 1,
+    "default_region": "US",
+    "columns": {
+     "Email": {
+      "canonical": "email"
+     },
+     "X": {
+      "canonical": "phone"
+     }
+    }
+   },
+   "row": {
+    "Email": "a@x.com",
+    "X": "212-555-0101"
+   },
+   "normalized": {
+    "notes": "a@x.com",
+    "phone": "+12125550101"
+   },
+   "identity_keys": [
+    "phone:+12125550101"
+   ],
+   "log": []
+  },
+  {
+   "name": "names",
+   "row": {
+    "First Name": "J.R.R.",
+    "Last Name": "MCDONALD",
+    "Middle Name": "éLODIE",
+    "Nickname": "JOSÉ"
+   },
+   "normalized": {
+    "first_name": "J.R.R.",
+    "last_name": "McDonald",
+    "middle_name": "éLODIE",
+    "nickname": "José"
+   },
+   "identity_keys": [],
+   "log": []
+  },
+  {
+   "name": "full",
+   "row": {
+    "Full Name": "C.S. Lewis"
+   },
+   "normalized": {
+    "full_name": "C.S. Lewis"
+   },
+   "identity_keys": [],
+   "log": []
+  },
+  {
+   "name": "full2",
+   "row": {
+    "Full Name": "j.r.r. tolkien Ph.D."
+   },
+   "normalized": {
+    "full_name": "J.R.R. Tolkien Ph.D."
+   },
+   "identity_keys": [],
+   "log": []
+  },
+  {
+   "name": "other st",
+   "row": {
+    "Home Street": "1 Main St",
+    "Home City": "Leeds",
+    "Other Street": "9 Lake Rd",
+    "Other City": "York",
+    "Other Street 2": "Flat 2"
+   },
+   "normalized": {
+    "address_line1": [
+     "1 Main St",
+     "9 Lake Rd"
+    ],
+    "city": [
+     "Leeds",
+     "York"
+    ],
+    "address_line2": "Flat 2"
+   },
+   "identity_keys": [],
+   "log": []
+  },
+  {
+   "name": "labels",
+   "row": {
+    "Phone": "Mobile: (212) 555-0102"
+   },
+   "normalized": {
+    "phone": "+12125550102"
+   },
+   "identity_keys": [
+    "phone:+12125550102"
+   ],
+   "log": []
+  },
+  {
+   "name": "labels2",
+   "row": {
+    "Phone": "(mobile) 212-555-0102"
+   },
+   "normalized": {
+    "phone": "+12125550102"
+   },
+   "identity_keys": [
+    "phone:+12125550102"
+   ],
+   "log": []
+  },
+  {
+   "name": "labels3",
+   "row": {
+    "Phone": "1-800-FLOWERS"
+   },
+   "normalized": {
+    "phone": "+18003569377"
+   },
+   "identity_keys": [
+    "phone:+18003569377"
+   ],
+   "log": []
+  },
+  {
+   "name": "l4",
+   "row": {
+    "Phone": "(800) FLOWERS"
+   },
+   "normalized": {
+    "phone": "+18003569377"
+   },
+   "identity_keys": [
+    "phone:+18003569377"
+   ],
+   "log": []
+  },
+  {
+   "name": "l5",
+   "row": {
+    "Phone": "212-555-0102 h"
+   },
+   "normalized": {
+    "phone": "+12125550102"
+   },
+   "identity_keys": [
+    "phone:+12125550102"
+   ],
+   "log": []
+  },
+  {
+   "name": "l6",
+   "row": {
+    "Phone": "P: 212.555.0102 x12"
+   },
+   "normalized": {
+    "phone": "+12125550102;ext=12"
+   },
+   "identity_keys": [
+    "phone:+12125550102"
+   ],
+   "log": []
+  },
+  {
+   "name": "l7",
+   "row": {
+    "Phone": "Direct: +44 20 7946 0958"
+   },
+   "normalized": {
+    "phone": "+442079460958"
+   },
+   "identity_keys": [
+    "phone:+442079460958"
+   ],
+   "log": []
+  },
+  {
+   "name": "l8",
+   "row": {
+    "Phone": "call me at +1 202 555 0143"
+   },
+   "normalized": {
+    "phone": "+12025550143"
+   },
+   "identity_keys": [
+    "phone:+12025550143"
+   ],
+   "log": []
+  },
+  {
+   "name": "l9",
+   "row": {
+    "Phone": "212-555-0102 mobile"
+   },
+   "normalized": {
+    "phone": "212-555-0102 mobile"
+   },
+   "identity_keys": [],
+   "log": [
+    "'Phone': phone_normalization"
+   ]
+  },
+  {
+   "name": "l10",
+   "row": {
+    "Phone": "home 212 555 0102 ext 5"
+   },
+   "normalized": {
+    "phone": "+12125550102;ext=5"
+   },
+   "identity_keys": [
+    "phone:+12125550102"
+   ],
+   "log": []
+  }
+ ]
+}

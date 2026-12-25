@@ -252,6 +252,28 @@ def _case_like_modern_nameparser(hn: Any) -> None:
         hn.suffix_list = suffixes
 
 
+# A single letter after a dot, itself ending a dotted run: the second and later
+# initials of "J.R.R." and the last letter of "Ph.D".
+_DOTTED_INITIAL_RE = re.compile(r"(?<=\.)[^\W\d_](?=\.|$)")
+
+
+def _capitalize_dotted_initials(result: str) -> str:
+    """Write dotted initials in capitals: ``J.r.r. Tolkien`` -> ``J.R.R. Tolkien``.
+
+    The casing rules capitalize the first letter of a word, which leaves the
+    other initials of one written without spaces in lower case.  An email that
+    landed in a name field is left alone.
+    """
+    if "." not in result:
+        return result
+    return "".join(
+        word
+        if "@" in word
+        else _DOTTED_INITIAL_RE.sub(lambda m: m.group(0).upper(), word)
+        for word in re.split(r"(\s+)", result)
+    )
+
+
 def _undo_unwanted_mac_case(source: str, result: str) -> str:
     """Re-case a "MacHado" nameparser made where the Mac rule does not belong.
 
@@ -406,6 +428,8 @@ class NameNormalizer:
         text = value.strip()
         if not text:
             return value
+        if _is_plain_word(text):
+            return text.capitalize()
         # Keep the value when nameparser finds no name in it: 2.x returns an
         # empty string for punctuation or invisible characters alone, where
         # 1.x and the JavaScript package keep the value as written.
@@ -441,6 +465,7 @@ class NameNormalizer:
         if result[:1].islower():
             result = result[:1].upper() + result[1:]
         result = _undo_unwanted_mac_case(text, result)
+        result = _capitalize_dotted_initials(result)
         result = _restore_deliberate_capitals(text, result)
         # nameparser 2.4 keeps a post-nominal "PhD" as written; 2.3 wrote
         # "Ph.D.", which the tests and the JavaScript package both return.
@@ -478,6 +503,38 @@ class NameNormalizer:
             "suffix": _unprotect_bom(str(hn.suffix)),
             "nickname": _unprotect_bom(str(hn.nickname)),
         }
+
+
+@functools.lru_cache(maxsize=1)
+def _specially_cased_words() -> frozenset[str]:
+    """Single words nameparser writes its own way: ``iii`` -> ``III``, ``bsc`` -> ``BSc``."""
+    if _modern_nameparser():
+        nameparser: Any = importlib.import_module("nameparser")
+        words = nameparser.Lexicon.default().capitalization_exceptions_map
+    else:
+        words = NameNormalizer._nameparser_constants().capitalization_exceptions  # pylint: disable=protected-access
+    return frozenset(str(word).lower() for word in words)
+
+
+def _is_plain_word(text: str) -> bool:
+    """True when casing *text* needs no parser: one all-lower or all-upper word.
+
+    Most cells of a first-name or last-name column are exactly that, and the
+    parser is the costliest cleaning step by far.  Left to it are the words it
+    would not simply capitalize: ``Mc``/``Mac`` names, numerals and credentials
+    (``iii``, ``phd``), and letters whose casing is not one to one or that lie
+    beyond Latin.
+    """
+    lower = text.lower()
+    return (
+        text.isalpha()
+        and text in (lower, text.upper())
+        and max(text) < "\u0180"
+        and lower.upper().lower() == lower
+        and len(lower) == len(text) == len(text.upper())
+        and not lower.startswith(("mc", "mac"))
+        and lower not in _specially_cased_words()
+    )
 
 
 # Contact exports repeat the same names row after row; parsing one is the
@@ -694,11 +751,13 @@ class ListNormalizer:
     """Normalize list-like values to Python lists.
 
     Handles JSON arrays (``'["a", "b"]'``), comma-separated strings
-    (``'marketing, sales'``), semicolon-separated strings, and
-    pre-existing Python lists.  Single bare strings become a
-    one-element list.
+    (``'marketing, sales'``), semicolon-separated strings, the ``" ::: "``
+    that Google Contacts puts between labels, and pre-existing Python lists.
+    Single bare strings become a one-element list.
 
     .. versionadded:: 2.6.0
+    .. versionchanged:: 3.1.0
+       Splits ``"* myContacts ::: Friends"`` into two labels.
     """
 
     @staticmethod
@@ -718,16 +777,12 @@ class ListNormalizer:
                     return [str(v).strip() for v in parsed if str(v).strip()]
             except (json.JSONDecodeError, ValueError):
                 pass
-        # Semicolon-separated
-        if ";" in text:
-            items = [s.strip() for s in text.split(";") if s.strip()]
-            if items:
-                return items
-        # Comma-separated
-        if "," in text:
-            items = [s.strip() for s in text.split(",") if s.strip()]
-            if items:
-                return items
+        # Google Contacts' ":::", then semicolons, then commas
+        for separator in (":::", ";", ","):
+            if separator in text:
+                items = [s.strip() for s in text.split(separator) if s.strip()]
+                if items:
+                    return items
         # Single value → single-element list
         return [text]
 

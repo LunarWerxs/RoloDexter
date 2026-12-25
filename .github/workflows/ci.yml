@@ -113,6 +113,9 @@ jobs:
           assert "email" in result.normalized, result.normalized
           PY
           rolodexter fields | grep -q first_name
+          # Without the fuzzy extra a misspelled header is dropped; say so.
+          printf 'Emial\na@example.com\n' > typo.csv
+          rolodexter map typo.csv 2>&1 >/dev/null | grep -qF 'rolodexter[fuzzy]'
 
   # packages/js keeps two lockfiles: package-lock.json for npm ci here, and
   # bun.lock for local installs (bunfig.toml's release-age cooldown). A frozen
@@ -221,6 +224,12 @@ jobs:
       - name: Pack check
         working-directory: packages/js
         run: npm pack --dry-run
+
+      # The site's demo bundles the package for a browser; an import it has no
+      # stand-in for breaks that build and nothing else.
+      - name: Site demo builds
+        if: runner.os == 'Linux' && matrix.node-version == '24'
+        run: bun scripts/build_site_demo.mjs
 
       # Installs the packed tarball into an empty folder and runs both bins by
       # name. A broken bin link (H5) prints nothing and exits 0, so require output.

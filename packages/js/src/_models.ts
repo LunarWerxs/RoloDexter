@@ -1,7 +1,7 @@
 // Errors, the canonical field enum, field sets, and the match record.
 // Extracted verbatim from index.ts, which re-exports every public name here.
 
-import { lockPythonFrozenFields, pyRepr, pyStrip, pythonEquals, pythonIncludes, pythonLiteral, setOwnProperty } from "./_pycompat.js";
+import { lockPythonFrozenFields, pyRepr, pyStrip, pythonIncludes, pythonLiteral, setOwnProperty } from "./_pycompat.js";
 import { TABLES } from "./_tables.js";
 
 export const EXACT_MATCH_CONFIDENCE: number = TABLES.confidence.exact;
@@ -449,65 +449,69 @@ function normalizeAlias(alias: string): string {
   return pyStrip(alias.toLowerCase());
 }
 
+/** True for a cell that holds nothing: null, undefined, blank text or NaN. */
+function isBlank(value: unknown): boolean {
+  return value === null || value === undefined ||
+    (typeof value === "string" && pyStrip(value) === "") ||
+    (typeof value === "number" && Number.isNaN(value));
+}
+
 /**
  * Merge `value` into `target[key]`, promoting to a list on collision. A field
  * is therefore a list only when two or more columns of one payload map to it
  * with different values; `tags` and the other list fields are always lists.
+ * The caller's own arrays are copied, never appended to, and a blank cell never
+ * joins a collision.
  */
 function mergeValue(target: Record<string, unknown>, key: string, value: unknown): void {
   // Own-property semantics throughout: `"__proto__" in target` is true for
   // every plain object, so a plain `in` test would take the merge branch and
   // read Object.prototype as the existing value. Python's dict has no such key.
   const present = Object.prototype.hasOwnProperty.call(target, key);
-  const current = present ? target[key] : undefined;
-
-  if (LIST_FIELDS.has(key)) {
-    if (!present) {
-      setOwnProperty(target, key, Array.isArray(value) ? [...value] : value);
-      return;
-    }
-    const incoming = Array.isArray(value) ? value : [value];
-    const existing = Array.isArray(current) ? current : [current];
-    const merged = [...existing];
-    for (const item of incoming) {
-      if (!pythonIncludes(merged, item)) {
-        merged.push(item);
-      }
-    }
-    setOwnProperty(target, key, merged);
-    return;
-  }
-
   if (!present) {
-    setOwnProperty(target, key, value);
+    setOwnProperty(target, key, Array.isArray(value) ? [...value] : value);
     return;
   }
   // An empty cell carries no information, so it must not turn a good value
   // into a two-element list. This shows up whenever an export has two columns
   // meaning the same field and only one is filled in.
-  const isBlank = (candidate: unknown): boolean =>
-    candidate === null || candidate === undefined ||
-    (typeof candidate === "string" && pyStrip(candidate) === "");
-  if (isBlank(value)) {
+  const incoming = (Array.isArray(value) ? value : [value]).filter((item) => !isBlank(item));
+  if (incoming.length === 0) {
     return;
   }
-  const existing = current;
-  if (isBlank(existing)) {
-    setOwnProperty(target, key, value);
+  const existing = target[key];
+  if (!Array.isArray(existing) && isBlank(existing)) {
+    setOwnProperty(target, key, LIST_FIELDS.has(key) || Array.isArray(value) ? incoming : value);
     return;
   }
-  if (Array.isArray(existing)) {
-    if (!pythonIncludes(existing, value)) {
-      existing.push(value);
+  const merged = (Array.isArray(existing) ? existing : [existing]).filter((item) => !isBlank(item));
+  for (const item of incoming) {
+    if (!pythonIncludes(merged, item)) {
+      merged.push(item);
     }
-  } else if (!pythonEquals(existing, value)) {
-    setOwnProperty(target, key, [existing, value]);
   }
+  if (LIST_FIELDS.has(key) || Array.isArray(existing) || merged.length > 1) {
+    setOwnProperty(target, key, merged);
+  }
+}
+
+/**
+ * Split a Google Contacts multi-value cell into its values. Google writes
+ * several values of one kind into one cell, joined by " ::: "; cleaned whole,
+ * such a cell is neither a phone nor an email. Every other cell is one value.
+ * Python: `_cell_values`.
+ */
+function cellValues(canonical: string, value: unknown): unknown[] {
+  if (typeof value === "string" && value.includes(":::") && (canonical === "email" || PHONE_FIELDS.has(canonical))) {
+    const parts = value.split(":::").map(pyStrip).filter(Boolean);
+    return parts.length > 0 ? parts : [value];
+  }
+  return [value];
 }
 
 
 // File-private in index.ts; exported here only because the split put
 // their callers in another module. Not part of the package's public API -
 // ./public.ts and ./core.ts still decide that.
-export { ADDRESS_FIELDS, ADDRESS_PREFIXES, BOOLEAN_FIELDS, CANONICAL_FIELD_MEMBERS, COMPANY_PREFIXES, DATE_FIELDS, LIST_FIELDS, NAME_FIELDS, PHONE_FIELDS, SOCIAL_FIELDS, VENDOR_PREFIXES, canonicalField, canonicalFieldValue, fieldMatch, isMatched, mergeValue, normalizeAlias, unknown, valueForMatching, warningCategory, warningLogLine };
+export { ADDRESS_FIELDS, ADDRESS_PREFIXES, BOOLEAN_FIELDS, CANONICAL_FIELD_MEMBERS, COMPANY_PREFIXES, DATE_FIELDS, LIST_FIELDS, NAME_FIELDS, PHONE_FIELDS, SOCIAL_FIELDS, VENDOR_PREFIXES, canonicalField, canonicalFieldValue, cellValues, fieldMatch, isMatched, mergeValue, normalizeAlias, unknown, valueForMatching, warningCategory, warningLogLine };
 export type { CanonicalFieldMember, PatternRegistryOptions };

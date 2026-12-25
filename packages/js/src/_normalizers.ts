@@ -207,11 +207,13 @@ function normalizeListFieldValue(value: unknown): unknown {
       // Fall through to separator-based parsing.
     }
   }
-  const separator = text.includes(";") ? ";" : text.includes(",") ? "," : undefined;
-  if (separator) {
-    const items = text.split(separator).map(pyStrip).filter(Boolean);
-    if (items.length > 0) {
-      return items;
+  // Google Contacts' ":::", then semicolons, then commas.
+  for (const separator of [":::", ";", ","]) {
+    if (text.includes(separator)) {
+      const items = text.split(separator).map(pyStrip).filter(Boolean);
+      if (items.length > 0) {
+        return items;
+      }
     }
   }
   return [text];

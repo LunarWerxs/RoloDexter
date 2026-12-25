@@ -7,10 +7,13 @@ Extracted verbatim from ``core.py``, which re-imports every name here so
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import Enum, unique
 from typing import Any
+
+from ._tables import TABLES
 
 # Library logger.  A NullHandler keeps rolodexter silent by default; callers
 # opt into output by configuring logging on this logger (or the root).
@@ -210,6 +213,19 @@ class CanonicalField(str, Enum):
 # Phone fields whose number belongs to one person.  ``work_phone`` (often a
 # switchboard) and ``fax`` are shared, so they never become identity keys.
 _IDENTITY_PHONE_FIELDS: tuple[str, ...] = ("phone", "home_phone", "whatsapp")
+# The fields whose cell values become identity keys and that a value-shape
+# guess can also fill.
+_IDENTITY_VALUE_FIELDS: frozenset[str] = frozenset({"email", *_IDENTITY_PHONE_FIELDS})
+
+# Filler numbers people type to get past a required field: one digit nine or
+# more times (000-000-0000, 555-555-5555) or the digits in order.
+_FILLER_PHONE_RE = re.compile(r"(?:(\d)\1{8}|0123456789|1234567890)$")
+_PLACEHOLDER_IDS: frozenset[str] = frozenset(TABLES["placeholder_ids"])
+
+
+def _is_placeholder_id(text: str) -> bool:
+    """True for a filler ID: ``N/A``, ``none``, or only zeros and punctuation."""
+    return text.lower() in _PLACEHOLDER_IDS or not text.strip("0-_.*?#/ ")
 
 
 def _validate_confidence_threshold(value: float) -> float:
@@ -291,6 +307,11 @@ class MappingResult:
     # Lazily-built {original_header: FieldMatch} index for O(1) get_match.
     # Not part of equality/repr; populated on first lookup.
     _index: dict[str, FieldMatch] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
+    # For each email or phone field that a value-shape guess contributed to:
+    # what the header-matched columns alone gave it.  Set by the mapper.
+    _named_values: dict[str, Any] | None = field(
         default=None, init=False, repr=False, compare=False
     )
 
@@ -377,7 +398,10 @@ class MappingResult:
         provides the same flat, order-preserving convenience as
         :meth:`get_all_phones`.
         """
-        value = self.normalized.get("email")
+        return self._flat_emails(self.normalized.get("email"))
+
+    @staticmethod
+    def _flat_emails(value: Any) -> list[str]:
         emails = value if isinstance(value, list) else [value]
         result: list[str] = []
         for email in emails:
@@ -402,11 +426,21 @@ class MappingResult:
         normalized to E.164 (it starts with ``+``; an ``;ext=`` suffix is
         dropped from the key).  ``work_phone`` and ``fax`` are left out,
         because a switchboard or office fax is shared by many people.
-        Placeholders such as ``n/a`` or ``-`` therefore never become keys.
+        Placeholders such as ``n/a`` or ``-`` therefore never become keys, and
+        neither do filler numbers (``000-000-0000``, ``123-456-7890``) and
+        filler IDs (``N/A``, ``0``, ``unknown``).
+
+        An email or phone counts only when a column header named it.  One that
+        was recognised from its shape in an unknown column, or found in free
+        text, may be somebody else's: every row naming the same manager would
+        otherwise look like the same person.
 
         .. versionchanged:: 2.14.0
            Keys are built only from email-shaped emails and E.164 phones;
            ``work_phone`` and ``fax`` no longer contribute.
+        .. versionchanged:: 3.1.0
+           Filler phones and IDs, and values from guessed columns, no longer
+           become keys.
         """
         from ._normalizers import _EMAIL_SHAPE_RE
 
@@ -416,17 +450,29 @@ class MappingResult:
             if key and key not in keys:
                 keys.append(key)
 
-        for email in self.get_all_emails():
+        # getattr: a result pickled by an older release has no such slot value.
+        named = getattr(self, "_named_values", None) or {}
+
+        def held(field_name: str) -> Any:
+            if field_name in named:
+                return named[field_name]
+            return self.normalized.get(field_name)
+
+        for email in self._flat_emails(held("email")):
             text = email.strip().lower()
             if text and _EMAIL_SHAPE_RE.match(text):
                 add(f"email:{text}")
         for field_name in _IDENTITY_PHONE_FIELDS:
-            raw = self.normalized.get(field_name)
+            raw = held(field_name)
             for phone in raw if isinstance(raw, list) else [raw]:
                 if not isinstance(phone, str):
                     continue
                 text = phone.strip().split(";ext=", 1)[0]
-                if text.startswith("+") and len(text) > 1:
+                if (
+                    text.startswith("+")
+                    and len(text) > 1
+                    and not _FILLER_PHONE_RE.search(text)
+                ):
                     add(f"phone:{text}")
 
         raw_ids = self.normalized.get("source_id")
@@ -453,7 +499,7 @@ class MappingResult:
             if source_id is None:
                 continue
             text = str(source_id).strip()
-            if text:
+            if text and not _is_placeholder_id(text):
                 add(f"{prefix}:{text}")
         return keys
 

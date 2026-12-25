@@ -41,6 +41,28 @@ class ClassifyCategoriesTest(unittest.TestCase):
             label = sweep.classify(section, item)
             self.assertIn(label, sweep.CATEGORIES, msg=f"{section}: {label!r}")
 
+    def test_a_valid_number_is_never_filed_as_not_a_phone_number(self) -> None:
+        sweep = _load()
+        cases: list[tuple[str, dict[str, object], str]] = [
+            (
+                "normalize",
+                {"field": "phone", "value": "(202) 555-0143", "default_region": "us"},
+                sweep.PHONE_VALID,
+            ),
+            (
+                "phones",
+                {"fn": "parse", "value": "+81 3-1234-5678", "default_region": None},
+                sweep.PHONE_VALID,
+            ),
+            (
+                "normalize",
+                {"field": "phone", "value": "15 March 2024", "default_region": "US"},
+                sweep.PHONE_LIBS,
+            ),
+        ]
+        for section, item, expected in cases:
+            self.assertEqual(sweep.classify(section, item), expected, msg=str(item))
+
 
 if __name__ == "__main__":
     unittest.main()

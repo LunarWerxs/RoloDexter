@@ -1,0 +1,1 @@
+const __ROLODEXTER_CJS_CLI__: string | undefined

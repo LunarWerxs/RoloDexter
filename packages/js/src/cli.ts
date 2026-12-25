@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { closeSync, createWriteStream, existsSync, openSync, readFileSync, readSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { closeSync, createWriteStream, existsSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import type { WriteStream } from "node:fs";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { inspect } from "node:util";
 
 import { stringify as stringifyCsv } from "csv-stringify/sync";
@@ -22,6 +21,10 @@ import {
   takeResolvedValue as sharedTakeResolvedValue,
   writeStdout,
 } from "./_cli.js";
+import { TextSpool, discardTemp, removeOpenTemps, replaceWithTemp, samePath, tempPathFor } from "./_files.js";
+import { normalizeLanguageCode } from "./_i18n_cache.js";
+import { warningCategory } from "./_models.js";
+import { regionProblem } from "./_phone.js";
 import { pyRepr, pythonTypeName, setOwnProperty } from "./_pycompat.js";
 import { runningAsMain } from "./_runtime.js";
 import {
@@ -33,7 +36,6 @@ import {
   __version__,
 } from "./index.js";
 
-const DEFAULT_MAX_MATERIALIZED_ROWS = 100_000;
 const DEFAULT_MAX_JSON_INPUT_BYTES = 50 * 1024 * 1024;
 // Matches below this are reported for review. Exact (1.0) and normalized
 // (0.95) matches are header-derived and reliable; fuzzy (0.85/0.70) and
@@ -44,6 +46,15 @@ const MAX_SUMMARY_COLUMNS = 20;
 // from 1 (the run itself failed) so a caller can tell "nothing was produced"
 // from "output written, but some rows did not make it".
 const EXIT_PARTIAL = 2;
+// Signals that stop a run -> its exit code (128 + the signal number, as shells
+// report it) and the word for it.
+const STOP_SIGNALS = [
+  ["SIGINT", 130, "interrupted"],
+  ["SIGTERM", 143, "terminated"],
+  ...(process.platform === "win32" ? [["SIGBREAK", 143, "terminated"] as const] : []), // Ctrl+Break
+] as const;
+// Mapping is synchronous; a signal is only seen between turns of the event loop.
+const ROWS_PER_TURN = 256;
 // Accepted --encoding names (case-insensitive) -> the name used in messages.
 // UTF-8 always tolerates a leading byte-order mark, as Excel writes one.
 const ENCODING_NAMES: ReadonlyMap<string, InputEncoding> = new Map<string, InputEncoding>([
@@ -62,6 +73,21 @@ const SNIFF_DELIMITERS = [",", ";", "\t", "|"];
 // Leading characters a spreadsheet may run as a formula (--csv-safe).
 const CSV_FORMULA_PREFIXES = ["=", "+", "-", "@", "\t", "\r"];
 const READ_CHUNK_BYTES = 65_536;
+// CSV rows handed to csv-stringify, and pieces of text to the output, at a time.
+const CSV_ROWS_PER_WRITE = 500;
+// First bytes of files that are often passed by mistake: .xlsx (a zip archive)
+// and the older .xls. Neither is text, whatever the file is called.
+const SPREADSHEET_SIGNATURES = [
+  Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+  Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]),
+];
+// Value-level warnings, counted over the whole run: category -> message.
+const VALUE_WARNINGS = [
+  ["phone_normalization", "phone value(s) could not be normalized to E.164; check --region"],
+  ["email_validation", "email value(s) do not look like an email address"],
+  ["date_ambiguous", "date value(s) are ambiguous (day/month order unknown) and were left as they are"],
+  ["embedded_phone_limit", "time(s) an embedded phone limit was reached, so some numbers in free text were not extracted"],
+] as const;
 // Bytes cp1252 leaves undefined; Python's cp1252 codec rejects them.
 const CP1252_UNDEFINED = new Set([0x81, 0x8d, 0x8f, 0x90, 0x9d]);
 
@@ -179,7 +205,8 @@ function mapUsage(): string {
     "",
     "options:",
     "  -h, --help            show this help message and exit",
-  "  -o, --output OUTPUT   Output file (default: stdout)",
+  "  -o, --output OUTPUT   Output file (default: stdout); a .tsv file is written",
+    "                        tab-separated",
   "  --format {auto,csv,json,jsonl}",
     "                        Output format (default: infer from -o extension, else",
     "                        json)",
@@ -204,8 +231,8 @@ function mapUsage(): string {
     "                        quarantine is used (default: <output-or-",
     "                        input>.quarantine.jsonl)",
   "  --max-materialized-rows MAX_MATERIALIZED_ROWS",
-    "                        Maximum rows to materialize for JSON/CSV output; use 0",
-    "                        to disable (default: 100000)",
+    "                        Stop with an error when JSON/CSV output would hold",
+    "                        more rows than this; 0 means no limit (default: 0)",
   "  --max-json-input-bytes MAX_JSON_INPUT_BYTES",
     "                        Maximum bytes to read with non-streaming JSON input;",
     "                        use 0 to disable (default: 52428800)",
@@ -444,14 +471,46 @@ interface BuildMapperArgs {
 }
 
 function buildMapper(args: BuildMapperArgs): ContactMapper {
-  return new ContactMapper({
+  const languages = parseLanguages(args.languages);
+  const mapper = new ContactMapper({
     default_region: args.region ?? "US",
-    languages: parseLanguages(args.languages),
+    languages,
     normalize: args.normalize ?? true,
     strict: args.strict ?? false,
     confidence_threshold: args.minConfidence ?? 0,
     overrides: parseOverrides(args.override),
   });
+  reportLanguages(mapper, languages);
+  return mapper;
+}
+
+/**
+ * Say which requested languages are not in effect. The library emits this as a
+ * process event, but a command-line user has no listener, and the only other
+ * sign is that localized headers go unmatched.
+ */
+function reportLanguages(mapper: ContactMapper, languages: string[] | undefined): void {
+  const loaded = new Set(mapper.registry.loaded_languages);
+  const missing = new Set<string>();
+  const unknown = new Set<string>();
+  for (const raw of languages ?? []) {
+    const code = normalizeLanguageCode(raw);
+    if (code === undefined) {
+      unknown.add(raw);
+    } else if (!loaded.has(code)) {
+      missing.add(code);
+    }
+  }
+  if (missing.size > 0) {
+    logStderr(
+      `warning: no generated aliases for language(s) ${[...missing].join(", ")}, so headers in them are not recognized; generate them once with: rolodexter-i18n --languages ${[...missing].join(",")}`,
+    );
+  }
+  if (unknown.size > 0) {
+    logStderr(
+      `warning: unsupported language code(s) ${[...unknown].map(pyRepr).join(", ")} ignored; 'rolodexter-i18n --list' shows the supported ones`,
+    );
+  }
 }
 
 function rejectExplicitFlagValue(option: string, value: string | undefined, usageText: string, prog: string): void {
@@ -499,6 +558,15 @@ function validateOnError(value: string): OnError {
     return value as OnError;
   }
   throw usageError(mapUsageLine(), "rolodexter map", `argument --on-error: invalid choice: ${pyRepr(value)} (choose from fail, skip, quarantine)`);
+}
+
+/** --region: a known country code, in any case, or empty for none. */
+function validateRegion(raw: string, usageText: string, prog: string): string {
+  const problem = regionProblem(raw);
+  if (problem !== undefined) {
+    throw usageError(usageText, prog, `argument --region: ${problem}`);
+  }
+  return raw.toUpperCase();
 }
 
 /** --encoding: one of ENCODING_NAMES, case-insensitive (argparse type error text). */
@@ -553,7 +621,7 @@ function applyMapOption(
     return next;
   } else if (option === "--region") {
     const [value, next] = takeResolvedValue(argv, i, "--region", inlineValue, mapUsageLine(), "rolodexter map");
-    args.region = value;
+    args.region = validateRegion(value, mapUsageLine(), "rolodexter map");
     return next;
   } else if (option === "--languages") {
     const [value, next] = takeResolvedValue(argv, i, "--languages", inlineValue, mapUsageLine(), "rolodexter map");
@@ -692,7 +760,7 @@ function parseMapArgs(argv: string[]): MapArgs {
     normalize: true,
     embeddedPhones: false,
     onError: "fail",
-    maxMaterializedRows: DEFAULT_MAX_MATERIALIZED_ROWS,
+    maxMaterializedRows: null,
     maxJsonInputBytes: DEFAULT_MAX_JSON_INPUT_BYTES,
     keepUnmapped: false,
     dedupe: false,
@@ -760,7 +828,7 @@ function parseExplainArgs(argv: string[]): ExplainArgs {
       i = next;
     } else if (option === "--region") {
       const [value, next] = takeResolvedValue(argv, i, "--region", inlineValue, explainUsageLine(), "rolodexter explain");
-      args.region = value;
+      args.region = validateRegion(value, explainUsageLine(), "rolodexter explain");
       i = next;
     } else if (option === "--languages") {
       const [value, next] = takeResolvedValue(argv, i, "--languages", inlineValue, explainUsageLine(), "rolodexter explain");
@@ -815,7 +883,7 @@ function applyProfileOption(
     return next;
   } else if (option === "--region") {
     const [value, next] = takeResolvedValue(argv, i, "--region", inlineValue, profileUsageLine(), "rolodexter profile");
-    args.region = value;
+    args.region = validateRegion(value, profileUsageLine(), "rolodexter profile");
     return next;
   } else if (option === "--languages") {
     const [value, next] = takeResolvedValue(argv, i, "--languages", inlineValue, profileUsageLine(), "rolodexter profile");
@@ -1153,23 +1221,33 @@ function csvRecordLineSpan(record: string[]): number {
  * silently loses the first one before the mapper ever sees it. Renaming the
  * repeats to `Email__2` keeps both values and lets the mapper's own
  * collision handling merge them into a list, which is the documented
- * behavior for two headers that mean the same field.
+ * behavior for two headers that mean the same field. A suffix that would
+ * repeat another column's own name is skipped.
+ *
+ * The third item maps each renamed key back to its column name: "Address__2"
+ * is only the row's key for a second "Address" column, and read as a header it
+ * would mean address line 2.
  */
-function dedupeHeaders(rawHeaders: string[]): [string[], number] {
+function dedupeHeaders(rawHeaders: string[]): [string[], number, Map<string, string>] {
+  const names = rawHeaders.map((header, index) => (header ?? "").trim() || `column_${index + 1}`);
+  const taken = new Set(names);
   const seen = new Map<string, number>();
-  const out: string[] = [];
-  let renamed = 0;
-  rawHeaders.forEach((header, index) => {
-    let name = (header ?? "").trim() || `column_${index + 1}`;
-    const count = (seen.get(name) ?? 0) + 1;
-    seen.set(name, count);
+  const aliases = new Map<string, string>();
+  const out = names.map((original) => {
+    let name = original;
+    let count = (seen.get(original) ?? 0) + 1;
     if (count > 1) {
-      name = `${name}__${count}`;
-      renamed += 1;
+      while (taken.has(`${original}__${count}`)) {
+        count += 1;
+      }
+      name = `${original}__${count}`;
+      taken.add(name);
+      aliases.set(name, original);
     }
-    out.push(name);
+    seen.set(original, count);
+    return name;
   });
-  return [out, renamed];
+  return [out, aliases.size, aliases];
 }
 
 /**
@@ -1308,10 +1386,11 @@ function* readCsvRows(path: string, options: TextInputOptions, mapper?: ContactM
     lineNumber += csvRecordLineSpan(record);
     if (headers === undefined) {
       const rawHeaders = record.map(String);
-      const [deduped, renamed] = dedupeHeaders(rawHeaders);
+      const [deduped, renamed, aliases] = dedupeHeaders(rawHeaders);
       headers = deduped;
       if (renamed > 0) {
         logStderr(`warning: ${renamed} duplicate column name(s) in ${path} were renamed with a __N suffix so no column is lost`);
+        mapper?.aliasHeaders(aliases);
       }
       if (mapper && looksLikeDataNotHeaders(rawHeaders, mapper, defaultRegion)) {
         logStderr(
@@ -1415,6 +1494,31 @@ function* readJsonRows(path: string, maxJsonBytes: number | null, encoding: Inpu
 }
 
 /**
+ * Stop on an Excel file, which no --encoding can turn into text.
+ *
+ * Goes by the first bytes, not the name: a .xlsx renamed to .csv fails the same
+ * way, and a text file called .xls maps fine. Device paths such as /dev/stdin
+ * are left alone, since reading them here would consume the input.
+ */
+function rejectSpreadsheet(path: string): void {
+  if (/^\/(?:dev|proc)\//.test(path) || !statSync(path, { throwIfNoEntry: false })?.isFile()) {
+    return;
+  }
+  const start = Buffer.alloc(8);
+  const fd = openSync(path, "r");
+  try {
+    readSync(fd, start, 0, start.length, 0);
+  } finally {
+    closeSync(fd);
+  }
+  if (SPREADSHEET_SIGNATURES.some((signature) => start.subarray(0, signature.length).equals(signature))) {
+    throw new Error(
+      `${path} is an Excel workbook or another binary file, not text; open it in your spreadsheet app, save it as CSV, and use that file`,
+    );
+  }
+}
+
+/**
  * Yield rows or row-level failures from *path*. Synchronous, so `profile`
  * can feed it straight into `ContactMapper.profile` and stream.
  */
@@ -1426,6 +1530,7 @@ function* readRows(
   mapper?: ContactMapper,
   defaultRegion?: string,
 ): Generator<InputRow | RowFailure> {
+  rejectSpreadsheet(path);
   if (format === "csv") {
     yield* readCsvRows(path, options, mapper, defaultRegion);
     return;
@@ -1617,85 +1722,165 @@ function csvSafeCell(value: unknown): unknown {
   return value;
 }
 
-function formatRows(
-  results: MappingResult[],
-  format: Exclude<Format, "auto">,
-  maxRows: number | null,
-  keepUnmapped: boolean,
-  csvSafe: boolean,
-): string {
-  const rows = results.map((result) => rowPayload(result, keepUnmapped));
-  if (format === "jsonl") {
-    return rows.map((row) => pythonCompactJson(row)).join("\n") + (rows.length ? "\n" : "");
-  }
-  if (maxRows !== null && rows.length > maxRows) {
-    throw new Error(`${format.toUpperCase()} output requires materializing more than ${maxRows} row(s); use --format jsonl for streaming output or raise --max-materialized-rows`);
-  }
-  if (format === "json") {
-    return `${pythonPrettyJson(rows)}\n`;
+/** Where the mapped rows go. `add` takes one row; nothing is final until `finish`. */
+interface RowSink {
+  add(row: Record<string, unknown>): Promise<void>;
+  finish(): Promise<void>;
+  abort(): Promise<void>;
+}
+
+/** One JSON object per line, written as the rows come. */
+class JsonlSink implements RowSink {
+  constructor(private readonly writer: TextWriter) {}
+
+  add(row: Record<string, unknown>): Promise<void> {
+    return this.writer.write(`${pythonCompactJson(row)}\n`);
   }
 
-  const fieldnames: string[] = [];
-  const seen = new Set<string>();
-  for (const row of rows) {
-    for (const key of Object.keys(row)) {
-      if (!seen.has(key)) {
-        seen.add(key);
-        fieldnames.push(key);
-      }
-    }
+  finish(): Promise<void> {
+    return this.writer.close();
   }
-  const cell = csvSafe ? csvSafeCell : (value: unknown) => value;
-  // Arrays, not objects keyed by column name: a column called __proto__ or
-  // a numeric name keeps its place. Python's csv module ends every record
-  // with \r\n and writes True/False for booleans; csv-stringify's defaults
-  // are \n and 1/"".
-  const records = [
-    fieldnames.map((name) => cell(name)),
-    ...rows.map((row) => fieldnames.map((name) => cell(
-      Object.prototype.hasOwnProperty.call(row, name) ? scalarize(row[name]) : "",
-    ))),
-  ];
-  const options = {
-    record_delimiter: "\r\n",
-    cast: { boolean: (value: boolean) => (value ? "True" : "False") },
-  };
-  if (fieldnames.length === 0) {
-    return "\r\n".repeat(records.length);
+
+  abort(): Promise<void> {
+    return this.writer.abort();
   }
-  if (fieldnames.length === 1) {
-    // csv.writer quotes a record whose only cell is empty, so it does not
-    // read back as a blank line.
-    return records
-      .map((record) => (record[0] === "" || record[0] === null || record[0] === undefined ? "\"\"\r\n" : stringifyCsv([record], options)))
-      .join("");
-  }
-  return stringifyCsv(records, options);
 }
 
 /**
- * Write a whole output file atomically, or to stdout. `raw` skips the
- * console newline translation: CSV already carries its own \r\n.
+ * One indented JSON array, holding only one row at a time. The text goes
+ * through a spool so that a run that fails half-way prints nothing, rather than
+ * an unfinished array.
  */
-function writeAtomic(path: string | undefined, text: string, raw = false): void {
-  if (!path) {
-    if (raw) {
-      process.stdout.write(text);
-    } else {
-      writeStdout(text);
-    }
-    return;
+class JsonSink implements RowSink {
+  readonly #spool = new TextSpool();
+  #count = 0;
+
+  constructor(private readonly writer: TextWriter) {}
+
+  async add(row: Record<string, unknown>): Promise<void> {
+    this.#spool.write(`${this.#count ? "," : "["}\n  ${pythonJson(row, 2, 1)}`);
+    this.#count += 1;
   }
-  const temp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
+
+  async finish(): Promise<void> {
+    this.#spool.write(this.#count ? "\n]\n" : "[]\n");
+    for (const chunk of this.#spool.chunks()) {
+      await this.writer.write(chunk);
+    }
+    this.#spool.close();
+    await this.writer.close();
+  }
+
+  async abort(): Promise<void> {
+    this.#spool.close();
+    await this.writer.abort();
+  }
+}
+
+/** The text of one CSV cell; Python's csv module writes True and False. */
+function cellText(value: unknown): string {
+  if (typeof value === "boolean") {
+    return value ? "True" : "False";
+  }
+  return value === null || value === undefined ? "" : String(value);
+}
+
+/**
+ * CSV whose columns are every field any row has, in first-seen order. The
+ * header line comes first but is known only after the last row, so the cells of
+ * each row wait in a spool rather than every row staying in memory.
+ */
+class CsvSink implements RowSink {
+  readonly #spool = new TextSpool();
+  // A Map, not an object: a column called __proto__ keeps its place.
+  readonly #columns = new Map<string, number>();
+  readonly #cell: (value: unknown) => unknown;
+
+  constructor(
+    private readonly writer: TextWriter,
+    csvSafe: boolean,
+    private readonly delimiter: string,
+  ) {
+    this.#cell = csvSafe ? csvSafeCell : (value) => value;
+  }
+
+  async add(row: Record<string, unknown>): Promise<void> {
+    const entries = Object.entries(row);
+    for (const [key] of entries) {
+      if (!this.#columns.has(key)) {
+        this.#columns.set(key, this.#columns.size);
+      }
+    }
+    const cells = new Array<string>(this.#columns.size).fill("");
+    for (const [key, value] of entries) {
+      cells[this.#columns.get(key) ?? 0] = cellText(this.#cell(scalarize(value)));
+    }
+    // JSON escapes every line break, so one row is one line.
+    this.#spool.write(`${JSON.stringify(cells)}\n`);
+  }
+
+  /** Python's csv module ends every record with \r\n; csv-stringify's default is \n. */
+  #format(records: string[][]): string {
+    if (this.#columns.size === 0) {
+      return "\r\n".repeat(records.length);
+    }
+    const options = { record_delimiter: "\r\n", delimiter: this.delimiter };
+    if (this.#columns.size === 1) {
+      // csv.writer quotes a record whose only cell is empty, so it does not
+      // read back as a blank line.
+      return records.map((record) => (record[0] === "" ? "\"\"\r\n" : stringifyCsv([record], options))).join("");
+    }
+    return stringifyCsv(records, options);
+  }
+
+  async finish(): Promise<void> {
+    const width = this.#columns.size;
+    let batch = [[...this.#columns.keys()].map((name) => cellText(this.#cell(name)))];
+    for (const line of this.#spool.lines()) {
+      const cells = JSON.parse(line) as string[];
+      while (cells.length < width) {
+        cells.push("");
+      }
+      batch.push(cells);
+      if (batch.length >= CSV_ROWS_PER_WRITE) {
+        await this.writer.write(this.#format(batch));
+        batch = [];
+      }
+    }
+    if (batch.length > 0) {
+      await this.writer.write(this.#format(batch));
+    }
+    this.#spool.close();
+    await this.writer.close();
+  }
+
+  async abort(): Promise<void> {
+    this.#spool.close();
+    await this.writer.abort();
+  }
+}
+
+function createRowSink(args: MapArgs, format: Format): RowSink {
+  // CSV already carries its own \r\n: no console newline translation.
+  const writer = createTextWriter(args.output, format === "csv");
+  if (format === "jsonl") {
+    return new JsonlSink(writer);
+  }
+  if (format === "json") {
+    return new JsonSink(writer);
+  }
+  // The reader takes a .tsv file as tab-separated, so write it so.
+  return new CsvSink(writer, args.csvSafe, args.output?.toLowerCase().endsWith(".tsv") ? "\t" : ",");
+}
+
+/** Write a whole file, replacing it only once it is complete. */
+function writeAtomic(path: string, text: string): void {
+  const temp = tempPathFor(path);
   try {
     writeFileSync(temp, text, { encoding: "utf8", flag: "wx" });
-    renameSync(temp, path);
+    replaceWithTemp(temp, path);
   } catch (error) {
-    try {
-      unlinkSync(temp);
-    } catch {
-      // Best effort cleanup.
-    }
+    discardTemp(temp);
     throw error;
   }
 }
@@ -1743,11 +1928,12 @@ function waitForDrain(stream: WriteStream, getError: () => Error | undefined): P
   });
 }
 
-function createTextWriter(path: string | undefined): TextWriter {
+/** A writer to `path`, or to stdout; `raw` skips stdout's newline translation. */
+function createTextWriter(path: string | undefined, raw = false): TextWriter {
   if (!path) {
     return {
       async write(text: string): Promise<void> {
-        if (!process.stdout.write(cliText(text))) {
+        if (!process.stdout.write(raw ? text : cliText(text))) {
           await once(process.stdout, "drain");
         }
       },
@@ -1760,7 +1946,7 @@ function createTextWriter(path: string | undefined): TextWriter {
     };
   }
 
-  const temp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
+  const temp = tempPathFor(path);
   const stream = createWriteStream(temp, { encoding: "utf8", flags: "wx" });
   let streamError: Error | undefined;
   stream.on("error", (error: Error) => {
@@ -1823,7 +2009,7 @@ function createTextWriter(path: string | undefined): TextWriter {
       if (streamError) {
         throw streamError;
       }
-      renameSync(temp, path);
+      replaceWithTemp(temp, path);
       finished = true;
     },
     async abort(): Promise<void> {
@@ -1831,44 +2017,19 @@ function createTextWriter(path: string | undefined): TextWriter {
         return;
       }
       finished = true;
-      stream.destroy();
-      try {
-        unlinkSync(temp);
-      } catch {
-        // Best effort cleanup.
+      // Wait for the file to close: Windows cannot delete an open one, and an
+      // open still in flight would create it after the delete.
+      if (!stream.closed) {
+        stream.destroy();
+        await once(stream, "close").catch(() => undefined);
       }
+      discardTemp(temp);
     },
   };
 }
 
-async function closeTextWriter(writer: TextWriter | undefined): Promise<void> {
-  if (writer) {
-    await writer.close();
-  }
-}
-
-async function abortTextWriter(writer: TextWriter | undefined): Promise<void> {
-  if (writer) {
-    await writer.abort();
-  }
-}
-
 function defaultQuarantinePath(args: MapArgs): string {
   return args.quarantineOutput || `${args.output || args.input}.quarantine.jsonl`;
-}
-
-function comparablePath(path: string): string {
-  let absolute = resolve(path);
-  try {
-    absolute = realpathSync.native(absolute);
-  } catch {
-    try {
-      absolute = join(realpathSync.native(dirname(absolute)), basename(absolute));
-    } catch {
-      // A missing parent will be reported when the writer is opened.
-    }
-  }
-  return process.platform === "win32" ? absolute.toLowerCase() : absolute;
 }
 
 /**
@@ -1895,11 +2056,11 @@ class LazyJsonlWriter {
   }
 
   async close(): Promise<void> {
-    await closeTextWriter(this.#writer);
+    await this.#writer?.close();
   }
 
   async abort(): Promise<void> {
-    await abortTextWriter(this.#writer);
+    await this.#writer?.abort();
   }
 }
 
@@ -1931,10 +2092,16 @@ interface MapStats {
   // Every header seen, in first-seen order, so --schema-out does not have
   // to re-read the input file (which would re-emit its warnings).
   headersSeen: Set<string>;
+  // Warning category -> how many values raised it.
+  valueWarnings: Map<string, number>;
 }
 
-/** Record which columns were dropped or matched only weakly. */
+/** Record what was dropped, matched only weakly or left uncleaned. */
 function noteResult(stats: MapStats, result: MappingResult): void {
+  for (const warning of result.warnings) {
+    const category = warningCategory(warning);
+    stats.valueWarnings.set(category, (stats.valueWarnings.get(category) ?? 0) + 1);
+  }
   for (const match of result.field_matches) {
     stats.headersSeen.add(match.original);
     if (!match.is_matched) {
@@ -1962,13 +2129,23 @@ function summarizeColumns(label: string, counts: Map<string, number>, hint: stri
   }
 }
 
+/** Say how many values are in the output but were not cleaned. */
+function reportValueWarnings(counts: ReadonlyMap<string, number>): void {
+  for (const [category, message] of VALUE_WARNINGS) {
+    const count = counts.get(category);
+    if (count) {
+      logStderr(`warning: ${count} ${message}`);
+    }
+  }
+}
+
 /** The side files a map run may write; each opens on its first record. */
 interface SideWriters {
   quarantine: LazyJsonlWriter | undefined;
   duplicates: LazyJsonlWriter | undefined;
 }
 
-/** Map one input row/failure into `results` or `outputWriter`, mutating `stats`/`seenKeys` in place. Returns the amount to add to the streamed row count. */
+/** Map one input row/failure into `sink`, mutating `stats`/`seenKeys` in place. Returns the row count after it. */
 async function processMapRow(
   item: InputRow | RowFailure,
   args: MapArgs,
@@ -1977,15 +2154,14 @@ async function processMapRow(
   stats: MapStats,
   seenKeys: Map<string, number>,
   sideWriters: SideWriters,
-  streamJsonl: boolean,
-  outputWriter: TextWriter | undefined,
-  results: MappingResult[],
+  sink: RowSink,
   outputFormat: Format,
+  count: number,
 ): Promise<number> {
   const quarantineWriter = sideWriters.quarantine;
   if (item.kind === "failure") {
     stats.failed += await handleFailure(item, args, quarantineWriter);
-    return 0;
+    return count;
   }
   let result: MappingResult;
   try {
@@ -2005,7 +2181,7 @@ async function processMapRow(
       error: (error as Error).message,
       raw: item.data,
     }, args, quarantineWriter);
-    return 0;
+    return count;
   }
 
   noteResult(stats, result);
@@ -2022,7 +2198,7 @@ async function processMapRow(
         key,
         first_row: firstRow,
       });
-      return 0;
+      return count;
     }
     for (const identity of keys) {
       if (!seenKeys.has(identity)) {
@@ -2031,48 +2207,64 @@ async function processMapRow(
     }
   }
 
-  if (streamJsonl) {
-    await outputWriter?.write(`${pythonCompactJson(rowPayload(result, args.keepUnmapped))}\n`);
-    return 1;
-  }
-  if (args.maxMaterializedRows !== null && results.length >= args.maxMaterializedRows) {
+  if (outputFormat !== "jsonl" && args.maxMaterializedRows !== null && count >= args.maxMaterializedRows) {
     throw new Error(`${outputFormat.toUpperCase()} output requires materializing more than ${args.maxMaterializedRows} row(s); use --format jsonl for streaming output or raise --max-materialized-rows`);
   }
-  results.push(result);
-  return 0;
+  await sink.add(rowPayload(result, args.keepUnmapped));
+  return count + 1;
 }
 
-/** Resolves and validates the quarantine output path for `commandMap`, kept separate so its two
- * collision checks don't add to the branch count of the pipeline that calls it. */
-function resolveQuarantinePath(args: MapArgs): string | undefined {
+/**
+ * Resolve the quarantine path and refuse any side file that would overwrite
+ * another file of the same run. Checked before any row is read: the plan is
+ * written last, so a clash used to replace a finished output, or the original
+ * export, with the plan.
+ */
+function checkSidePaths(args: MapArgs): string | undefined {
   const quarantinePath = args.onError === "quarantine" ? defaultQuarantinePath(args) : undefined;
-  if (quarantinePath && comparablePath(quarantinePath) === comparablePath(args.input)) {
-    throw new Error("quarantine output must differ from the input path");
+  const taken: Array<[string, string]> = [["input", args.input]];
+  if (args.output) {
+    taken.push(["mapped output", args.output]);
   }
-  if (
-    quarantinePath &&
-    args.output &&
-    comparablePath(quarantinePath) === comparablePath(args.output)
-  ) {
-    throw new Error("quarantine output must differ from the mapped output path");
+  const sideFiles: Array<[string, string | undefined]> = [
+    ["quarantine", quarantinePath],
+    ["duplicates", args.duplicatesOutput],
+    ["schema", args.schemaOut],
+  ];
+  for (const [label, path] of sideFiles) {
+    if (!path) {
+      continue;
+    }
+    for (const [name, other] of taken) {
+      if (samePath(path, other)) {
+        throw new Error(`${label} output must differ from the ${name} path`);
+      }
+    }
+    taken.push([`${label} output`, path]);
   }
   return quarantinePath;
 }
 
-/** Validates the --duplicates-output path against the other files of the run. */
-function checkDuplicatesPath(args: MapArgs, quarantinePath: string | undefined): void {
-  const path = args.duplicatesOutput;
-  if (!path) {
-    return;
-  }
-  if (comparablePath(path) === comparablePath(args.input)) {
-    throw new Error("duplicates output must differ from the input path");
-  }
-  if (args.output && comparablePath(path) === comparablePath(args.output)) {
-    throw new Error("duplicates output must differ from the mapped output path");
-  }
-  if (quarantinePath && comparablePath(path) === comparablePath(quarantinePath)) {
-    throw new Error("duplicates output must differ from the quarantine output path");
+/**
+ * Run `work`, and on Ctrl-C, Ctrl-Break or SIGTERM remove its temp files, which hold contact
+ * data, before exiting. Node ends on a signal without unwinding.
+ */
+async function stoppingCleanly<T>(work: () => Promise<T>): Promise<T> {
+  const handlers = STOP_SIGNALS.map(([signal, code, word]) => {
+    const stop = (): void => {
+      removeOpenTemps();
+      logStderr(`error: ${word}`);
+      process.exit(code);
+    };
+    process.once(signal, stop);
+    return [signal, stop] as const;
+  });
+  try {
+    return await work();
+  } finally {
+    for (const [signal, stop] of handlers) {
+      process.off(signal, stop);
+    }
   }
 }
 
@@ -2114,7 +2306,7 @@ async function commandMap(argv: string[]): Promise<number> {
     throw error;
   }
 
-  if (args.output && comparablePath(args.output) === comparablePath(args.input)) {
+  if (args.output && samePath(args.output, args.input)) {
     // The transform is lossy in both directions: original formatting is
     // rewritten, and any column the mapper cannot place is dropped unless
     // --keep-unmapped is set. Overwriting the source export in place would
@@ -2156,17 +2348,30 @@ async function commandMap(argv: string[]): Promise<number> {
     ? args.region
     : (schema?.default_region !== undefined && schema.default_region !== null ? schema.default_region : "US");
 
-  const quarantinePath = resolveQuarantinePath(args);
-  checkDuplicatesPath(args, quarantinePath);
+  const planProblem = args.region === undefined ? regionProblem(effectiveRegion) : undefined;
+  if (planProblem !== undefined) {
+    logStderr(`warning: ${planProblem} in ${args.schemaIn}; phone numbers written without a country code will not be normalized`);
+  }
 
-  const stats: MapStats = { failed: 0, duplicates: 0, droppedHeaders: new Map(), lowConfidence: new Map(), headersSeen: new Set() };
+  const quarantinePath = checkSidePaths(args);
+  return stoppingCleanly(() => runMap(args, mapper, inputFormat, outputFormat, effectiveRegion, quarantinePath));
+}
+
+async function runMap(
+  args: MapArgs,
+  mapper: ContactMapper,
+  inputFormat: Exclude<Format, "auto">,
+  outputFormat: Exclude<Format, "auto">,
+  effectiveRegion: string,
+  quarantinePath: string | undefined,
+): Promise<number> {
+  const stats: MapStats = { failed: 0, duplicates: 0, droppedHeaders: new Map(), lowConfidence: new Map(), headersSeen: new Set(), valueWarnings: new Map() };
   const seenKeys = new Map<string, number>();
   const readStats: ReadStats = { extraCells: 0, extraCellRows: 0 };
   const items = readRows(args.input, inputFormat, args.maxJsonInputBytes, { encoding: args.encoding, delimiter: args.delimiter, readStats }, mapper, effectiveRegion);
-  const results: MappingResult[] = [];
   let count = 0;
-  const streamJsonl = outputFormat === "jsonl";
-  const outputWriter = streamJsonl ? createTextWriter(args.output) : undefined;
+  let itemsRead = 0;
+  const sink = createRowSink(args, outputFormat);
   const sideWriters: SideWriters = {
     quarantine: quarantinePath ? new LazyJsonlWriter(quarantinePath) : undefined,
     duplicates: args.duplicatesOutput ? new LazyJsonlWriter(args.duplicatesOutput) : undefined,
@@ -2174,20 +2379,18 @@ async function commandMap(argv: string[]): Promise<number> {
 
   try {
     for (const item of items) {
-      count += await processMapRow(item, args, mapper, effectiveRegion, stats, seenKeys, sideWriters, streamJsonl, outputWriter, results, outputFormat);
+      count = await processMapRow(item, args, mapper, effectiveRegion, stats, seenKeys, sideWriters, sink, outputFormat, count);
+      itemsRead += 1;
+      if (itemsRead % ROWS_PER_TURN === 0) {
+        await nextTurn();
+      }
     }
 
     await sideWriters.duplicates?.close();
     await sideWriters.quarantine?.close();
-    if (streamJsonl) {
-      await closeTextWriter(outputWriter);
-    } else {
-      const output = formatRows(results, outputFormat, args.maxMaterializedRows, args.keepUnmapped, args.csvSafe);
-      writeAtomic(args.output, output, outputFormat === "csv");
-      count = results.length;
-    }
+    await sink.finish();
   } catch (error) {
-    await abortTextWriter(outputWriter);
+    await sink.abort();
     await sideWriters.quarantine?.abort();
     await sideWriters.duplicates?.abort();
     throw error;
@@ -2210,6 +2413,7 @@ async function commandMap(argv: string[]): Promise<number> {
     stats.lowConfidence,
     "review these, then pin them with --override HEADER=field or raise --min-confidence",
   );
+  reportValueWarnings(stats.valueWarnings);
   reportExtraCells(args.input, readStats);
 
   logStderr(buildMapSummaryMessage(count, args, stats, outputFormat, quarantinePath));
@@ -2264,12 +2468,16 @@ async function commandProfile(argv: string[]): Promise<number> {
   const readStats: ReadStats = { extraCells: 0, extraCellRows: 0 };
   const items = readRows(args.input, inputFormat, args.maxJsonInputBytes, { encoding: args.encoding, delimiter: args.delimiter, readStats }, mapper);
   // Streamed: the profile pulls one row at a time, as the Python CLI does.
+  let failures = 0;
+  let firstFailure: RowFailure | undefined;
   function* rows(): Generator<Record<string, unknown>> {
     for (const item of items) {
       if (item.kind === "failure") {
-        throw new Error(`row ${item.rowNumber}: ${item.error}`);
+        failures += 1;
+        firstFailure ??= item;
+      } else {
+        yield item.data;
       }
-      yield item.data;
     }
   }
 
@@ -2290,6 +2498,12 @@ async function commandProfile(argv: string[]): Promise<number> {
     logStdout(profile.explain());
   }
   reportExtraCells(args.input, readStats);
+  if (firstFailure !== undefined) {
+    logStderr(
+      `warning: ${failures} malformed row(s) were left out of this profile; the first is row ${firstFailure.rowNumber}: ${firstFailure.error}`,
+    );
+    return EXIT_PARTIAL;
+  }
   return 0;
 }
 

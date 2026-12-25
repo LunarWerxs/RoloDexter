@@ -2,13 +2,13 @@
 // index.ts imports what it still uses and re-exports exactly what it used to
 // export, so ./public.ts, ./core.ts, ./cli.ts and ./i18n.ts see no change.
 import { dataframeColumnValues, dataframeColumns, flatten, isDataFrameLike, iterableColumnValues, mappedColumnValues, setDataframeColumn } from "./_dataframe.js";
-import { CANONICAL_FIELD_MEMBERS, CanonicalField, EXACT_MATCH_CONFIDENCE, FieldMatch, NormalizationError, PHONE_FIELDS, PatternLoadError, fieldMatch, isMatched, mergeValue, unknown, valueForMatching, warningCategory, warningLogLine } from "./_models.js";
+import { CANONICAL_FIELD_MEMBERS, CanonicalField, EXACT_MATCH_CONFIDENCE, FieldMatch, NormalizationError, PHONE_FIELDS, PatternLoadError, cellValues, fieldMatch, isMatched, mergeValue, normalizeAlias, unknown, valueForMatching, warningCategory, warningLogLine } from "./_models.js";
 import type { CanonicalFieldMember, CompileSchemaOptions, DataFrameLike, MapDataFrameOptions, MapPayloadOptions, ProfileOptions } from "./_models.js";
 import { normalizeValue, valueWarnings } from "./_normalizers.js";
-import { extractEmbeddedPhones } from "./_phone.js";
+import { extractEmbeddedPhones, regionProblem } from "./_phone.js";
 import { assertMappingPayload, assertPythonMethodOptions, assertPythonOptionsKeys, attributeError, emitDeprecationWarning, emitRolodexterWarning, emitRolodexterWarnings, isPlainObject, lockPythonFrozenFields, pyRepr, pyString, pythonPositionalTypeError, pythonTypeName, pyStrip, setOwnProperty, validateConfidenceThreshold, valueError } from "./_pycompat.js";
 import { PatternRegistry } from "./_registry.js";
-import { MappingProfile, MappingResult, makeMappingMatches } from "./_results.js";
+import { IDENTITY_VALUE_FIELDS, MappingProfile, MappingResult, makeMappingMatches, noteNamedValues } from "./_results.js";
 import type { MappingMatches } from "./_results.js";
 import { ExactMatchStrategy, FuzzyMatchStrategy, HeuristicMatchStrategy, MatchStrategy, NormalizedMatchStrategy, isHeaderOnlyStrategy } from "./_strategies.js";
 import type { ContactMapperOptions } from "./_strategies.js";
@@ -34,6 +34,19 @@ export { MappingProfile, MappingResult } from "./_results.js";
 export { ExactMatchStrategy, FuzzyMatchStrategy, HeuristicMatchStrategy, MatchStrategy, NormalizedMatchStrategy } from "./_strategies.js";
 export type { ContactMapperOptions, MatchOptions } from "./_strategies.js";
 export const DEFAULT_HEADER_CACHE_MAX_SIZE = 4096;
+
+// Strategies that read the cell instead of the header. What they find may be
+// somebody else's (a manager's email, a number quoted in a note), so it never
+// becomes an identity key.
+const GUESS_STRATEGIES: ReadonlySet<string> = new Set(["heuristic", "embedded_phone"]);
+
+/** The email and phone values of one row, kept apart by how their column was matched. */
+interface ValueSources {
+  /** What the header-matched columns held. */
+  named: Array<[string, unknown]>;
+  /** Fields that a value-shape guess also filled. */
+  guessed: Set<string>;
+}
 
 /** Text of the deprecation warning for an ignored argument; Python warns with the same text. */
 function serviceDeprecationMessage(name: string): string {
@@ -64,10 +77,21 @@ function fieldValueWarnings(key: string, canonical: string, value: unknown): str
   return valueWarnings(key, canonical, value);
 }
 
-/** Emit the log form of each warning (header and category only) and throw it in strict mode. */
-function reportWarnings(warnings: readonly string[], headers: Iterable<string>, isStrict: boolean): void {
+/**
+ * Emit the log form of each warning (header and category only) and throw it in
+ * strict mode. With `counted`, equal lines are reported once with their number:
+ * a dataframe column of 100,000 "n/a" emails is one problem, not 100,000.
+ */
+function reportWarnings(warnings: readonly string[], headers: Iterable<string>, isStrict: boolean, counted = false): void {
   const known = [...headers];
-  const logLines = warnings.map((warning) => warningLogLine(warning, known));
+  let logLines = warnings.map((warning) => warningLogLine(warning, known));
+  if (counted) {
+    const counts = new Map<string, number>();
+    for (const line of logLines) {
+      counts.set(line, (counts.get(line) ?? 0) + 1);
+    }
+    logLines = [...counts].map(([line, count]) => (count === 1 ? line : `${line} (${count} values)`));
+  }
   emitRolodexterWarnings(logLines);
   if (isStrict) {
     throw new NormalizationError(logLines.join("; "));
@@ -163,8 +187,10 @@ export class MappingSchema {
    * later map_payload calls route columns exactly as the saved plan says rather
    * than re-resolving them. Seeded verdicts are kept apart from the size-limited
    * header cache, so header_cache_max_size 0, clear_cache() and eviction do not
-   * drop them. Headers the plan records as `unknown` are skipped, so per-row
-   * value heuristics can still match them. A column naming a field that is not
+   * drop them. The one thing that outranks the plan is an override given to the
+   * mapper: it corrects a single column without editing the plan. Headers the
+   * plan records as `unknown` are skipped, so per-row value heuristics can still
+   * match them. A column naming a field that is not
    * a CanonicalField, a field of the mapper's alias table or an override target
    * is refused with PatternLoadError.
    */
@@ -243,6 +269,11 @@ export class MappingSchema {
       );
     }
     mapper.seed_header_cache(matches);
+    for (const header of Object.keys(matches)) {
+      if (mapper.isOverridden(header)) {
+        setOwnProperty(matches, header, mapper.identify(header, { default_region: region }));
+      }
+    }
     return new MappingSchema(matches, mapper, region);
   }
 }
@@ -293,6 +324,10 @@ export class ContactMapper {
   // header_cache_max_size 0, clear_cache() and eviction.
   #seededHeaders = new Map<string, FieldMatch>();
   #overrideFields: ReadonlySet<string>;
+  // The headers the overrides name, in the form the alias index keeps.
+  #overrideHeaders: ReadonlySet<string>;
+  // Row key -> the column name it stands for (see aliasHeaders).
+  #headerAliases = new Map<string, string>();
 
   constructor(options: ContactMapperOptions = {}) {
     if (arguments.length > 1 || (arguments.length === 1 && options !== undefined && !isPlainObject(options))) {
@@ -318,6 +353,13 @@ export class ContactMapper {
     this.#normalize = opts.normalize ?? true;
     const defaultRegion = opts.default_region;
     this.#defaultRegion = defaultRegion === undefined ? "US" : defaultRegion;
+    this.#overrideHeaders = new Set(
+      overrides && typeof overrides === "object" ? Object.keys(overrides).map(normalizeAlias) : [],
+    );
+    const problem = regionProblem(this.#defaultRegion);
+    if (problem !== undefined) {
+      emitRolodexterWarning(`${problem}; phone numbers written without a country code will not be normalized`);
+    }
     this.#strict = opts.strict ?? false;
     this.#confidenceThreshold = validateConfidenceThreshold(opts.confidence_threshold ?? 0);
     const headerCacheMaxSize = opts.header_cache_max_size;
@@ -361,6 +403,27 @@ export class ContactMapper {
   /** @internal Override targets a saved plan may name besides the built-in fields. */
   get overrideFields(): ReadonlySet<string> {
     return this.#overrideFields;
+  }
+
+  /** @internal True when a caller override names `header` itself. */
+  isOverridden(header: string): boolean {
+    return this.#overrideHeaders.has(normalizeAlias(header));
+  }
+
+  /**
+   * Resolve each key of `aliases` as if it were the header it maps to.
+   *
+   * A row cannot hold one key twice, so the CLI stores the second "Address"
+   * column of a file under "Address__2". That name is only a key: read as a
+   * header it means "address line 2". A saved plan or an override that names
+   * the key itself still wins. Python: `ContactMapper._alias_headers`.
+   *
+   * @internal
+   */
+  aliasHeaders(aliases: ReadonlyMap<string, string>): void {
+    for (const [key, header] of aliases) {
+      this.#headerAliases.set(key, header);
+    }
   }
 
   identify(header: string, options: { value?: string; service?: string | null; default_region?: string | null } = {}): FieldMatch {
@@ -427,6 +490,7 @@ export class ContactMapper {
     unmapped: Record<string, unknown>,
     fieldMatches: FieldMatch[],
     warnings: string[],
+    sources: ValueSources,
   ): void {
     let match = this.#resolve(key, value, region);
 
@@ -444,16 +508,23 @@ export class ContactMapper {
       return;
     }
 
-    if (!normalizeValues) {
-      mergeValue(normalized, match.canonical, value);
-      return;
+    for (const cell of normalizeValues ? cellValues(match.canonical, value) : [value]) {
+      const finalValue = normalizeValues ? normalizeValue(match.canonical, cell, region) : cell;
+      if (normalizeValues) {
+        // Surface silent degradation, as Python's value_warnings does: a phone
+        // that did not reach E.164 (or is not text at all), an "email" that is
+        // not shaped like one, a date whose day/month order cannot be known.
+        warnings.push(...fieldValueWarnings(key, match.canonical, finalValue));
+      }
+      mergeValue(normalized, match.canonical, finalValue);
+      if (IDENTITY_VALUE_FIELDS.has(match.canonical)) {
+        if (GUESS_STRATEGIES.has(match.strategy)) {
+          sources.guessed.add(match.canonical);
+        } else {
+          sources.named.push([match.canonical, finalValue]);
+        }
+      }
     }
-    const finalValue = normalizeValue(match.canonical, value, region);
-    // Surface silent degradation, as Python's value_warnings does: a phone
-    // that did not reach E.164 (or is not text at all), an "email" that is
-    // not shaped like one, a date whose day/month order cannot be known.
-    warnings.push(...fieldValueWarnings(key, match.canonical, finalValue));
-    mergeValue(normalized, match.canonical, finalValue);
   }
 
   /**
@@ -489,12 +560,19 @@ export class ContactMapper {
       (key) => `${pyRepr(key)}: two payload keys flatten to this name; the later value replaced the earlier one`,
     );
 
+    // Kept only to tell header-matched emails and phones from guessed ones
+    // (MappingResult.get_identity_keys).
+    const sources: ValueSources = { named: [], guessed: new Set() };
     for (const [key, value] of Object.entries(flat)) {
-      this.#mapField(key, value, region, threshold, normalizeValues, normalized, unmapped, fieldMatches, warnings);
+      this.#mapField(key, value, region, threshold, normalizeValues, normalized, unmapped, fieldMatches, warnings, sources);
     }
 
     if (shouldExtractEmbeddedPhones) {
+      const columns = fieldMatches.length;
       extractEmbeddedPhones(normalized, unmapped, fieldMatches, warnings, region);
+      if (fieldMatches.length > columns) {
+        sources.guessed.add("phone");
+      }
     }
 
     if (warnings.length > 0) {
@@ -503,7 +581,20 @@ export class ContactMapper {
       reportWarnings(warnings, Object.keys(flat), isStrict);
     }
 
-    return new MappingResult(normalized, unmapped, fieldMatches, warnings);
+    const result = new MappingResult(normalized, unmapped, fieldMatches, warnings);
+    if (sources.guessed.size > 0) {
+      const named: Record<string, unknown> = {};
+      for (const field of sources.guessed) {
+        named[field] = null;
+      }
+      for (const [field, held] of sources.named) {
+        if (field in named) {
+          mergeValue(named, field, held);
+        }
+      }
+      noteNamedValues(result, named);
+    }
+    return result;
   }
 
   map_batch(payloads: Iterable<Record<string, unknown>>, options: MapPayloadOptions = {}): MappingResult[] {
@@ -673,7 +764,7 @@ export class ContactMapper {
   }
 
   /** Normalize the renamed output columns in place for `map_dataframe`, pushing every value warning (phones, emails, dates). */
-  #normalizeDataframeColumns(out: DataFrameLike, rename: Map<string, string>, region: string | null, warnings: string[]): void {
+  #normalizeDataframeColumns(out: DataFrameLike, rename: Map<string, string>, schema: MappingSchema, region: string | null, warnings: string[]): void {
     const cleaned = new Map<string, Map<string, Map<unknown, unknown>>>();
     const clean = (fieldName: string, value: unknown): unknown => {
       if (value !== null && (typeof value === "object" || typeof value === "function" || typeof value === "symbol")) {
@@ -691,7 +782,10 @@ export class ContactMapper {
         byType.set(typeKey, byValue);
       }
       if (byValue.has(value)) {
-        return byValue.get(value);
+        // A cleaned list (tags) is copied for each cell, so editing one
+        // contact's list leaves the others alone.
+        const known = byValue.get(value);
+        return Array.isArray(known) ? [...known] : known;
       }
       const result = normalizeValue(fieldName, value, region);
       byValue.set(value, result);
@@ -699,7 +793,7 @@ export class ContactMapper {
     };
 
     for (const [oldName, newName] of rename) {
-      const canonical = newName.split("__", 1)[0] ?? newName;
+      const canonical = schema.matches.get(oldName)?.canonical ?? newName;
       const values = dataframeColumnValues(out, newName);
       const mapped = mappedColumnValues(values, (value) => clean(canonical, value));
       if (mapped === undefined) {
@@ -722,7 +816,8 @@ export class ContactMapper {
    * `{ old: new }` record) and returns the renamed frame. Column values are
    * read with `get(column)` (or a property of that name) and written back with
    * `set(column, values)` (or a property); values must be an array or have a
-   * `map()`. Every value warning (phones, emails, dates) is reported.
+   * `map()`. Every value warning (phones, emails, dates) is reported, one line
+   * per column and category with the number of cells when there are several.
    */
   map_dataframe(rows: DataFrameLike, options: MapDataFrameOptions = {}): unknown {
     assertPythonMethodOptions("ContactMapper.map_dataframe", "df", arguments.length, options);
@@ -760,10 +855,10 @@ export class ContactMapper {
       const renamed = rows.rename({ columns: renameRecord }) ?? rows.rename(renameRecord);
       const out = (renamed ?? rows) as DataFrameLike;
       if (normalizeValues) {
-        this.#normalizeDataframeColumns(out, rename, region, warnings);
+        this.#normalizeDataframeColumns(out, rename, schema, region, warnings);
       }
       if (warnings.length > 0) {
-        reportWarnings(warnings, columns, isStrict);
+        reportWarnings(warnings, columns, isStrict, true);
       }
       return out;
     }
@@ -778,12 +873,14 @@ export class ContactMapper {
    * as a miss, so a column the plan could not resolve statically can still be
    * matched from its value by the per-row heuristics. Seeded verdicts are held
    * apart from the size-limited header cache and checked before it, so they
-   * survive header_cache_max_size 0, clear_cache() and eviction.
+   * survive header_cache_max_size 0, clear_cache() and eviction. A header named
+   * by one of this mapper's overrides is not seeded: the override is the later,
+   * explicit word.
    */
   seed_header_cache(matches: Record<string, FieldMatch> | Map<string, FieldMatch>): void {
     const entries = matches instanceof Map ? matches.entries() : Object.entries(matches);
     for (const [header, match] of entries) {
-      if (match.canonical === "unknown") {
+      if (match.canonical === "unknown" || this.isOverridden(header)) {
         this.#seededHeaders.delete(header);
         continue;
       }
@@ -822,6 +919,11 @@ export class ContactMapper {
     const seeded = this.#seededHeaders.get(header);
     if (seeded) {
       return seeded;
+    }
+    const source = this.#headerAliases.get(header);
+    if (source !== undefined && !this.isOverridden(header)) {
+      const match = this.#resolve(source, value, region);
+      return fieldMatch(header, match.canonical, match.confidence, match.strategy, match.service);
     }
     if (this.#headerCache.has(header)) {
       const cached = this.#headerCache.get(header);
@@ -916,5 +1018,5 @@ export const __all__ = [
 // scripts/check_release_versions.py, which the publish workflows run before
 // building. This literal silently shipped 2.10.0 inside the 2.11.0 package
 // because nothing compared the two.
-export const version = "3.0.1";
+export const version = "3.1.0";
 export const __version__ = version;

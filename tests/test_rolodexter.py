@@ -113,7 +113,7 @@ class TestLoading:
         assert registry.exact_lookup("fname") == "first_name"
 
     def test_version(self, registry: PatternRegistry) -> None:
-        assert registry.version == "3.0.1"
+        assert registry.version == "3.1.0"
 
     def test_custom_patterns(self) -> None:
         custom = {

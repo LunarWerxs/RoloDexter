@@ -332,6 +332,26 @@ function computeNormalizedName(value: string): string {
   return normalized ? `${normalized} (${normalizedNickname})` : `(${normalizedNickname})`;
 }
 
+// A single letter after a dot, itself ending a dotted run: the second and later
+// initials of "J.R.R." and the last letter of "Ph.D".
+const DOTTED_INITIAL_RE = /(?<=\.)\p{L}(?=\.|$)/gu;
+
+/**
+ * Write dotted initials in capitals: "J.r.r. Tolkien" -> "J.R.R. Tolkien". The
+ * casing rules capitalize the first letter of a word, which leaves the other
+ * initials of one written without spaces in lower case. An email that landed in
+ * a name field is left alone. Python: `_capitalize_dotted_initials`.
+ */
+function capitalizeDottedInitials(name: string): string {
+  if (!name.includes(".")) {
+    return name;
+  }
+  return name
+    .split(/(\s+)/)
+    .map((word) => (word.includes("@") ? word : word.replace(DOTTED_INITIAL_RE, (letter) => letter.toUpperCase())))
+    .join("");
+}
+
 function normalizeName(value: string): string {
   const cached = nameCache.get(value);
   if (cached !== undefined) {
@@ -339,7 +359,7 @@ function normalizeName(value: string): string {
     nameCache.set(value, cached);
     return cached;
   }
-  const result = computeNormalizedName(value);
+  const result = capitalizeDottedInitials(computeNormalizedName(value));
   nameCache.set(value, result);
   if (nameCache.size > NAME_CACHE_MAX_SIZE) {
     const oldest = nameCache.keys().next().value as string | undefined;

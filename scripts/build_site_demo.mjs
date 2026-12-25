@@ -30,10 +30,13 @@ const SHIMS = {
     export const existsSync = () => false;
     export const readdirSync = () => [];
     export const realpathSync = (p) => p;
-    ${missing(["mkdirSync", "renameSync", "unlinkSync", "writeFileSync", "writeSync"])}`,
+    ${missing(["chmodSync", "closeSync", "mkdirSync", "mkdtempSync", "openSync", "readSync", "renameSync", "rmSync", "statSync", "unlinkSync", "writeFileSync", "writeSync"])}`,
   "url": `export const fileURLToPath = (u) => new URL(u).pathname; export const pathToFileURL = (p) => new URL("file://" + p);`,
-  "path": `export const join = (...a) => a.join("/"); export const dirname = (p) => p.slice(0, p.lastIndexOf("/"));`,
-  "os": `export const homedir = () => "/";`,
+  "path": `export const join = (...a) => a.join("/"); export const dirname = (p) => p.slice(0, p.lastIndexOf("/"));
+    export const basename = (p) => p.slice(p.lastIndexOf("/") + 1); export const resolve = (...a) => a.join("/");`,
+  "os": `export const homedir = () => "/"; export const tmpdir = () => "/";`,
+  "crypto": missing(["randomUUID"]),
+  "string_decoder": `export class StringDecoder { constructor() { throw new Error("not available in the page demo"); } }`,
   "child_process": missing(["spawnSync"]),
   "module": `import metadata from "libphonenumber-js/metadata.max.json";
     export const createRequire = () => (id) => { if (id === "libphonenumber-js/metadata.max.json") return metadata; throw new Error("not bundled: " + id); };`,

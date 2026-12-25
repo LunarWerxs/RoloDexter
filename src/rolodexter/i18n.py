@@ -43,21 +43,19 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import math
 import os
 import re
 import sys
-import tempfile
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from concurrent.futures import TimeoutError as FutureTimeoutError
-from contextlib import suppress
 from datetime import datetime, timezone
 from importlib import resources
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
+from ._files import atomic_output
 from ._tables import TABLES
 
 DEFAULT_TRANSLATE_TIMEOUT: float = 10.0
@@ -245,20 +243,34 @@ def _translator(lang_code: str) -> Any:
     return GoogleTranslator(source="en", target=lang_code)
 
 
-def _call_with_timeout(
-    func: Callable[[], _T], timeout: float, pool: ThreadPoolExecutor
-) -> _T:
-    """Run *func* on *pool* and wait at most *timeout* seconds for it.
+def _call_with_timeout(func: Callable[[], _T], timeout: float) -> _T:
+    """Run *func* on a thread of its own and wait at most *timeout* seconds.
 
     Raises :class:`TimeoutError` when it does not finish in time. The call
-    keeps running on its worker thread (a thread cannot be stopped), but its
-    result is discarded and the caller moves on.
+    keeps running (a thread cannot be stopped), but its result is discarded
+    and the caller moves on. The thread is a daemon: Python waits for the
+    threads of a ``ThreadPoolExecutor`` at exit, so a stuck connection used to
+    keep the command from ending after it had reported its result.
     """
-    future = pool.submit(func)
-    try:
-        return future.result(timeout=timeout if math.isfinite(timeout) else None)
-    except FutureTimeoutError:
-        raise TimeoutError(f"no answer within {timeout:g} seconds") from None
+    results: list[_T] = []
+    errors: list[BaseException] = []
+
+    def call() -> None:
+        try:
+            results.append(func())
+        except BaseException as exc:  # pylint: disable=broad-exception-caught
+            errors.append(exc)
+
+    thread = threading.Thread(target=call, name="rolodexter-i18n", daemon=True)
+    thread.start()
+    # A very large timeout is refused by the platform's lock; it means "wait".
+    wait = min(timeout, threading.TIMEOUT_MAX)
+    thread.join(None if wait == threading.TIMEOUT_MAX else wait)
+    if errors:
+        raise errors[0]
+    if not results:
+        raise TimeoutError(f"no answer within {timeout:g} seconds")
+    return results[0]
 
 
 def _call_with_retries(
@@ -310,43 +322,12 @@ def _translate_batch(
     retries = max(0, retries)
     timeout = max(0.0, timeout)
     retry_backoff = max(0.0, retry_backoff)
-    # Threads start only when needed; the bound leaves a fresh thread for
-    # every attempt even if each earlier one is still stuck on the network.
-    pool = ThreadPoolExecutor(
-        max_workers=(len(phrases) + 1) * (retries + 1),
-        thread_name_prefix="rolodexter-i18n",
-    )
-    try:
-        return _translate_batch_on(
-            pool,
-            phrases,
-            lang_code,
-            timeout=timeout,
-            retries=retries,
-            retry_backoff=retry_backoff,
-            log=log,
-        )
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
-
-
-def _translate_batch_on(  # pylint: disable=too-many-arguments
-    pool: ThreadPoolExecutor,
-    phrases: list[str],
-    lang_code: str,
-    *,
-    timeout: float,
-    retries: int,
-    retry_backoff: float,
-    log: logging.Logger,
-) -> list[str | None]:
     try:
         translator = _translator(lang_code)
         results = _call_with_retries(
             lambda: _call_with_timeout(
                 lambda: translator.translate_batch(phrases),
                 timeout * len(phrases),
-                pool,
             ),
             retries=retries,
             retry_backoff=retry_backoff,
@@ -368,9 +349,7 @@ def _translate_batch_on(  # pylint: disable=too-many-arguments
             def translate_phrase(
                 translator: Any = translator, phrase: str = phrase
             ) -> Any:
-                return _call_with_timeout(
-                    lambda: translator.translate(phrase), timeout, pool
-                )
+                return _call_with_timeout(lambda: translator.translate(phrase), timeout)
 
             r = _call_with_retries(
                 translate_phrase,
@@ -568,25 +547,9 @@ def _write_cache(lang_data: dict[str, Any]) -> Path:
     cache_dir = get_cache_dir()
     cache_dir.mkdir(parents=True, exist_ok=True)
     path = cache_dir / f"{lang_data['language_code']}.json"
-    tmp_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            "w",
-            encoding="utf-8",
-            dir=cache_dir,
-            prefix=f".{path.stem}.",
-            suffix=".tmp",
-            delete=False,
-        ) as fh:
-            tmp_path = Path(fh.name)
-            json.dump(lang_data, fh, indent=2, ensure_ascii=False)
-            fh.write("\n")
-        os.replace(tmp_path, path)
-    except Exception:
-        if tmp_path is not None:
-            with suppress(OSError):
-                tmp_path.unlink(missing_ok=True)
-        raise
+    with atomic_output(path) as fh:
+        json.dump(lang_data, fh, indent=2, ensure_ascii=False)
+        fh.write("\n")
     return path
 
 

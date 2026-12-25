@@ -1,2 +1,2 @@
-# rolodexter.core.NORMALIZED_MATCH_CONFIDENCE  api-hash 8150bebd
+# rolodexter.core.NORMALIZED_MATCH_CONFIDENCE  api-hash bc7d308c
 const NORMALIZED_MATCH_CONFIDENCE: number

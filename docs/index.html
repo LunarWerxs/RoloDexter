@@ -399,11 +399,11 @@ a.lw-parent:hover .lw-tip,a.lw-parent:focus-visible .lw-tip{opacity:1;visibility
       "@id": "https://rolodexter.lunarwerx.com/#app",
       "name": "RoloDexter",
       "datePublished": "2026-08-17",
-      "dateModified": "2026-12-22",
+      "dateModified": "2026-12-25",
       "description": "Route messy, inconsistent contact data from any CRM, form, or CSV export to one clean canonical schema. 600+ aliases, 62 canonical fields, confidence scores, and E.164 phone normalization. Python and TypeScript.",
       "applicationCategory": "DeveloperApplication",
       "operatingSystem": "OS Independent",
-      "softwareVersion": "3.0.1",
+      "softwareVersion": "3.1.0",
       "url": "https://rolodexter.lunarwerx.com/",
       "downloadUrl": "https://pypi.org/project/rolodexter/",
       "image": "https://rolodexter.lunarwerx.com/assets/og-image.png",
@@ -449,7 +449,7 @@ a.lw-parent:hover .lw-tip,a.lw-parent:focus-visible .lw-tip{opacity:1;visibility
       "@id": "https://rolodexter.lunarwerx.com/#site",
       "name": "RoloDexter",
       "url": "https://rolodexter.lunarwerx.com/",
-      "dateModified": "2026-12-22",
+      "dateModified": "2026-12-25",
       "publisher": {
         "@id": "https://lunarwerx.com/#org"
       }
@@ -582,7 +582,7 @@ a.lw-parent:hover .lw-tip,a.lw-parent:focus-visible .lw-tip{opacity:1;visibility
         <p class="install-note">On <a href="https://pypi.org/project/rolodexter/">PyPI</a> and <a href="https://www.npmjs.com/package/rolodexter">npm</a>. In Python, <code>[fuzzy]</code> adds typo matching.</p>
       </div>
       <dl class="plate">
-        <dt>Version</dt><dd>3.0.1</dd>
+        <dt>Version</dt><dd>3.1.0</dd>
         <dt>License</dt><dd>MIT</dd>
         <dt>Runs on</dt><dd>Python 3.10+, Node.js 20+</dd>
         <dt>Knows</dt><dd>600+ aliases for 62 fields</dd>
@@ -609,7 +609,7 @@ result = mapper.map_payload({
 })
 
 print(result.explain())
-pprint(result.normalized, sort_dicts=False)</code></pre><div class="bar"><span>Output</span><span>Python 3.14, rolodexter 3.0.1</span></div><pre class=printed tabindex="0" aria-label="What it printed"><code>Mapping: 5 matched, 1 unmatched (match rate 83%)
+pprint(result.normalized, sort_dicts=False)</code></pre><div class="bar"><span>Output</span><span>Python 3.14, rolodexter 3.1.0</span></div><pre class=printed tabindex="0" aria-label="What it printed"><code>Mapping: 5 matched, 1 unmatched (match rate 83%)
   'FNAME' -&gt; <mark style="--i:1">first_name</mark> [exact, conf=1.00]
   'surname' -&gt; <mark style="--i:2">last_name</mark> [exact, conf=1.00]
   'phne_nmbr' -&gt; <mark style="--i:3">phone</mark> [fuzzy, conf=0.70]
@@ -634,7 +634,7 @@ pprint(result.normalized, sort_dicts=False)</code></pre><div class="bar"><span>O
 });
 
 console.log(result.explain());
-console.log(result.normalized);</code></pre><div class="bar"><span>Output</span><span>Node.js 26, rolodexter 3.0.1</span></div><pre class=printed tabindex="0" aria-label="What it printed"><code>Mapping: 5 matched, 1 unmatched (match rate 83%)
+console.log(result.normalized);</code></pre><div class="bar"><span>Output</span><span>Node.js 26, rolodexter 3.1.0</span></div><pre class=printed tabindex="0" aria-label="What it printed"><code>Mapping: 5 matched, 1 unmatched (match rate 83%)
   'FNAME' -&gt; <mark>first_name</mark> [exact, conf=1.00]
   'surname' -&gt; <mark>last_name</mark> [exact, conf=1.00]
   'phne_nmbr' -&gt; <mark>phone</mark> [fuzzy, conf=0.70]
@@ -975,7 +975,7 @@ console.log(result.unmapped);</code></pre></div>
 
       <section class="section" id="api" aria-labelledby="api-heading">
         <h2 id="api-heading">API</h2>
-        <p class="lead">Signatures from the 3.0.1 source. </p>
+        <p class="lead">Signatures from the 3.1.0 source. </p>
         <div class="panel"><div class="bar"><b>rolodexter.ContactMapper</b><a href="https://github.com/LunarWerxs/RoloDexter#api-reference">Full reference</a></div><pre tabindex="0" aria-label="ContactMapper signatures"><code><span class="k">class</span> ContactMapper:
     <span class="k">def</span> __init__(
         self, *, patterns: dict[str, Any] | None = None, patterns_path: str | None = None,
@@ -1138,7 +1138,7 @@ console.log(result.unmapped);</code></pre></div>
         <li><a href="https://quickdictate.lunarwerx.com">QuickDictate</a></li>
       </ul>
     </div>
-    <p class="footer-meta">Free, open-source software. Not affiliated with any CRM or email platform named above. Last updated: <time datetime="2026-12-22">2026-12-22</time> · v3.0.1.</p>
+    <p class="footer-meta">Free, open-source software. Not affiliated with any CRM or email platform named above. Last updated: <time datetime="2026-12-25">2026-12-25</time> · v3.1.0.</p>
   </div>
 </footer>
 

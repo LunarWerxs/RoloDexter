@@ -1,5 +1,5 @@
 {
- "version": "3.0.1",
+ "version": "3.1.0",
  "confidence": {
   "exact": 1.0,
   "fuzzy_high": 0.85,
@@ -22,7 +22,9 @@
  "prefixes": {
   "company": ["account", "accounts", "org", "organization", "organisations", "organizations", "organisation", "company", "companies", "firm", "business", "enterprise"],
   "vendor": ["hs_", "hubspot_", "sf_", "salesforce_", "sl_", "smartlead_"],
-  "address_context": ["contact", "business", "mailing", "home", "other", "personal", "shipping", "billing", "primary", "secondary"]
+  "address_context": ["contact", "business", "mailing", "home", "other", "personal", "shipping", "billing", "primary", "secondary"],
+  "abbreviated_context": ["alt", "bill", "billing", "bus", "cell", "client", "contact", "cur", "curr", "cust", "customer", "home", "mail", "mailing", "mob", "perm", "pers", "ph", "prim", "res", "ship", "shipping", "st", "tel", "work"],
+  "other_person": ["accountmanager", "accountowner", "accountrep", "assistant", "asst", "contactowner", "createdby", "department", "dept", "emerg", "emergency", "emergencycontact", "guardian", "lastmodifiedby", "leadowner", "manager", "mgr", "modifiedby", "owner", "recordowner", "referredby", "referrer", "reportsto", "salesrep", "spouse", "supervisor", "updatedby"]
  },
  "header_hints": {
   "phone": ["cell", "fax", "mobile", "phone", "phones", "sms", "tel", "telephone", "whatsapp"],
@@ -30,8 +32,26 @@
   "postal_phrases": ["postal_code", "post_code", "zip_code", "codigo_postal", "code_postal"],
   "birthday": ["birth", "birthday", "birthdate", "bday", "dob"],
   "birthday_phrases": ["birth_date", "date_of_birth", "day_of_birth"],
-  "reference_suffixes": ["id", "ids", "uuid", "guid", "key", "ref", "fk"]
+  "reference_suffixes": ["id", "ids", "uuid", "guid", "key", "ref", "fk"],
+  "phonetic_prefixes": ["phonetic", "yomi"],
+  "non_postal_address": ["im", "ip", "mac", "web"],
+  "value_kinds": {
+   "phone": ["phone", "home_phone", "work_phone", "fax", "whatsapp"],
+   "telephone": ["phone", "home_phone", "work_phone", "fax", "whatsapp"],
+   "mobile": ["phone", "home_phone", "work_phone", "fax", "whatsapp"],
+   "fax": ["phone", "home_phone", "work_phone", "fax", "whatsapp"],
+   "email": ["email", "email_opt_out", "subscribed", "verified"],
+   "city": ["city"],
+   "country": ["country"],
+   "state": ["state", "lead_status", "lifecycle_stage"],
+   "date": ["birthday", "created_at", "updated_at", "last_contacted"]
+  },
+  "negated_words": ["no", "not", "non", "never", "out", "without", "withdrawn", "revoked", "declined"],
+  "negated_prefixes": ["un", "non", "donot", "optout", "optedout", "inval"],
+  "negated_fields": ["email_opt_out"],
+  "other_channels": ["sms", "mms", "text", "phone", "mobile", "call", "calls", "calling", "whatsapp", "fax", "postal", "post", "push"]
  },
+ "placeholder_ids": ["n/a", "na", "n.a.", "nan", "nil", "none", "null", "tbd", "undefined", "unknown"],
  "value_properties": ["value", "address", "number", "url", "formatted"],
  "qualifier_tails": [["display", "name"], ["type"], ["label"], ["kind"], ["ext"], ["extension"]],
  "social_urls": [

@@ -14,7 +14,11 @@ from bisect import bisect_left, bisect_right
 
 from ._models import FieldMatch
 from ._normalizers import (
+    _ADDRESS_FIELDS,
+    _BOOLEAN_FIELDS,
+    _DATE_FIELDS,
     _HEADER_UNDERSCORE_RUN_RE,
+    _NAME_FIELDS,
     _PHONE_FIELDS,
     _SOCIAL_FIELDS,
     _is_reference_header,
@@ -78,6 +82,84 @@ def _qualifier_tail(header: str) -> str | None:
 # stripping in NormalizedMatchStrategy must not route it here — see
 # ``NormalizedMatchStrategy._is_value_bearing``.
 _VALUE_BEARING_FIELDS: frozenset[str] = _PHONE_FIELDS | _SOCIAL_FIELDS | {"email"}
+
+# Words that name somebody other than the contact ("Manager.Email", "Asst
+# Phone"), written without separators.  What such a header holds is that
+# person's detail, never the contact's own.
+_OTHER_PERSON_WORDS: frozenset[str] = frozenset(TABLES["prefixes"]["other_person"])
+# Fields that hold one of the contact's own details.
+_PERSONAL_FIELDS: frozenset[str] = (
+    _VALUE_BEARING_FIELDS | _NAME_FIELDS | _ADDRESS_FIELDS
+)
+
+# Abbreviations that keep a header about the contact ("Alt. Phone", "Bus.
+# Phone").  Any other abbreviation may name someone else ("Asst. Phone").
+_ABBREVIATED_CONTEXT: frozenset[str] = frozenset(
+    TABLES["prefixes"]["abbreviated_context"]
+)
+
+# A last word that says what the column holds, with the fields that may hold it.
+_VALUE_KINDS: dict[str, frozenset[str]] = {
+    word: frozenset(fields)
+    for word, fields in TABLES["header_hints"]["value_kinds"].items()
+}
+# Words that turn a yes/no header around ("Marketing Opt Out", "Unverified"),
+# and the fields where a yes says no.
+_NEGATED_WORDS: frozenset[str] = frozenset(TABLES["header_hints"]["negated_words"])
+_NEGATED_PREFIXES: tuple[str, ...] = tuple(TABLES["header_hints"]["negated_prefixes"])
+_NEGATED_FIELDS: frozenset[str] = frozenset(TABLES["header_hints"]["negated_fields"])
+# Consent to one channel is not consent to another: "SMS Opt In" is not about
+# email, which is what the yes/no fields record.
+_OTHER_CHANNELS: frozenset[str] = frozenset(TABLES["header_hints"]["other_channels"])
+# "IP Address", "IM Address": an address, but neither postal nor an email.
+_NON_POSTAL_ADDRESS: frozenset[str] = frozenset(
+    TABLES["header_hints"]["non_postal_address"]
+)
+# "Phonetic First Name" holds a pronunciation, not the name.
+_PHONETIC_PREFIXES: frozenset[str] = frozenset(
+    TABLES["header_hints"]["phonetic_prefixes"]
+)
+
+
+def _guess_contradicts_header(header: str, canonical: str) -> bool:
+    """True when the words of *header* rule out a fuzzy guess of *canonical*.
+
+    The fuzzy layer scores letters, so a header can land on a field its own
+    words contradict: ``Created By`` (a person) on ``created_at``, ``Company
+    Phone`` on ``company``, ``Mac Address`` on ``email``.  Worst are the yes/no
+    fields, whose opposites are spelled alike: ``Marketing Opt Out`` scored as
+    ``subscribed`` and recorded a refusal as consent.  Only guesses are refused;
+    an alias in ``patterns.json`` still says what it says.
+    """
+    words = [w for w in _normalize_header(header).split("_") if w and not w.isdigit()]
+    if canonical in _BOOLEAN_FIELDS:
+        negated = any(
+            word in _NEGATED_WORDS or word.startswith(_NEGATED_PREFIXES)
+            for word in words
+        )
+        if negated != (canonical in _NEGATED_FIELDS):
+            return True
+        if not _OTHER_CHANNELS.isdisjoint(words):
+            return True
+    if len(words) < 2:
+        return False
+    last = words[-1]
+    if last == "by" and canonical in _DATE_FIELDS:
+        return True
+    allowed = _VALUE_KINDS.get(last)
+    if allowed is not None and canonical not in allowed:
+        return True
+    if (
+        last == "address"
+        and words[-2] in _NON_POSTAL_ADDRESS
+        and (canonical in _ADDRESS_FIELDS or canonical == "email")
+    ):
+        return True
+    if words[0] in _PHONETIC_PREFIXES and canonical in _NAME_FIELDS:
+        return True
+    return canonical in _PERSONAL_FIELDS and (
+        words[0] in _OTHER_PERSON_WORDS or words[0] + words[1] in _OTHER_PERSON_WORDS
+    )
 
 
 class MatchStrategy(ABC):
@@ -194,14 +276,26 @@ class NormalizedMatchStrategy(MatchStrategy):
         Returns the items to append, and whether "company" must be inserted
         at the very front of the caller's accumulated candidates (a
         company-like prefix + a 'name'/'nombre' suffix).
+
+        A period followed by a space ends an abbreviation, so what follows it
+        is not a path: ``Asst. Phone`` is the assistant's phone.  Only an
+        abbreviation that keeps the header about the contact (``Alt. Phone``)
+        is still dropped.  A path through another person's record
+        (``Manager.Email``, ``Owner.Name``) is not the contact's field either.
         """
         if "." not in h:
             return [], False
         parts = h.rsplit(".", 1)
         prefix_raw = parts[0].lower().strip()
+        if parts[1][:1].isspace():
+            words = prefix_raw.split()
+            if not words or words[-1] not in _ABBREVIATED_CONTEXT:
+                return [], False
         suffix_raw = parts[1].strip()
         suffix_lower = self._SEP_RE.sub("_", suffix_raw).lower()
         last_prefix = prefix_raw.rsplit(".", 1)[-1]
+        if re.sub(r"[\s_-]+", "", last_prefix) in _OTHER_PERSON_WORDS:
+            return [], False
         company_first = last_prefix in self._COMPANY_PREFIXES and suffix_lower in (
             "name",
             "nombre",
@@ -506,6 +600,8 @@ class FuzzyMatchStrategy(MatchStrategy):
         # email address.  Exact aliases are exempt: the truth table is allowed
         # to assert that a given vendor's "<platform>_id" really is the handle.
         if canonical in _VALUE_BEARING_FIELDS and _is_reference_header(header):
+            return None
+        if _guess_contradicts_header(header, canonical):
             return None
 
         confidence = FUZZY_HIGH_CONFIDENCE if score >= 90 else FUZZY_LOW_CONFIDENCE

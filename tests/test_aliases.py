@@ -38,7 +38,7 @@ class TestNewAliases:
             ("organization_title", "job_title"),
             ("organization_department", "department"),
             ("web_page", "website"),
-            ("other_street", "address_line2"),
+            ("other_street", "address_line1"),
             ("street_2", "address_line2"),
             ("createdate", "created_at"),
             ("add_time", "created_at"),
@@ -308,7 +308,7 @@ class TestPatternVersionBump:
     """Verify patterns.json version was bumped for this release."""
 
     def test_version_matches_pattern_table(self, registry: PatternRegistry) -> None:
-        assert registry.version == "3.0.1"
+        assert registry.version == "3.1.0"
 
 
 # ═══════════════════════════════════════════════════════════════

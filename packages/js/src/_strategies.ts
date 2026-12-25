@@ -2,7 +2,7 @@
 // Extracted verbatim from index.ts, which re-exports every public name here.
 
 import { extract as fuzzyExtract, full_process as fuzzyProcess, partial_ratio as fuzzyPartialRatio, ratio as fuzzyRatio } from "fuzzball";
-import { ADDRESS_PREFIXES, COMPANY_PREFIXES, EXACT_MATCH_CONFIDENCE, FUZZY_HIGH_CONFIDENCE, FUZZY_LENGTH_RATIO, FUZZY_LOW_CONFIDENCE, FUZZY_MATCH_THRESHOLD, FieldMatch, HEURISTIC_CONFIDENCE, NORMALIZED_MATCH_CONFIDENCE, PHONE_FIELDS, SOCIAL_FIELDS, VENDOR_PREFIXES, fieldMatch } from "./_models.js";
+import { ADDRESS_FIELDS, ADDRESS_PREFIXES, BOOLEAN_FIELDS, COMPANY_PREFIXES, DATE_FIELDS, EXACT_MATCH_CONFIDENCE, FUZZY_HIGH_CONFIDENCE, FUZZY_LENGTH_RATIO, FUZZY_LOW_CONFIDENCE, FUZZY_MATCH_THRESHOLD, FieldMatch, HEURISTIC_CONFIDENCE, NAME_FIELDS, NORMALIZED_MATCH_CONFIDENCE, PHONE_FIELDS, SOCIAL_FIELDS, VENDOR_PREFIXES, fieldMatch } from "./_models.js";
 import type { PatternData } from "./_models.js";
 import { isPossiblePhone } from "./_phone.js";
 import { pyStrip } from "./_pycompat.js";
@@ -93,6 +93,79 @@ function valueBearingFields(): Set<string> {
 
 const VALUE_BEARING_FIELDS = valueBearingFields();
 
+// Words that name somebody other than the contact ("Manager.Email", "Asst
+// Phone"), written without separators. What such a header holds is that
+// person's detail, never the contact's own.
+const OTHER_PERSON_WORDS: ReadonlySet<string> = new Set(TABLES.prefixes.other_person);
+// Fields that hold one of the contact's own details.
+const PERSONAL_FIELDS: ReadonlySet<string> = new Set([...VALUE_BEARING_FIELDS, ...NAME_FIELDS, ...ADDRESS_FIELDS]);
+// Abbreviations that keep a header about the contact ("Alt. Phone", "Bus.
+// Phone"). Any other abbreviation may name someone else ("Asst. Phone").
+const ABBREVIATED_CONTEXT: ReadonlySet<string> = new Set(TABLES.prefixes.abbreviated_context);
+// A last word that says what the column holds, with the fields that may hold it.
+const VALUE_KINDS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
+  Object.entries(TABLES.header_hints.value_kinds).map(([word, fields]): [string, ReadonlySet<string>] => [word, new Set(fields)]),
+);
+// Words that turn a yes/no header around ("Marketing Opt Out", "Unverified"),
+// and the fields where a yes says no.
+const NEGATED_WORDS: ReadonlySet<string> = new Set(TABLES.header_hints.negated_words);
+const NEGATED_PREFIXES: readonly string[] = TABLES.header_hints.negated_prefixes;
+const NEGATED_FIELDS: ReadonlySet<string> = new Set(TABLES.header_hints.negated_fields);
+// Consent to one channel is not consent to another: "SMS Opt In" is not about
+// email, which is what the yes/no fields record.
+const OTHER_CHANNELS: ReadonlySet<string> = new Set(TABLES.header_hints.other_channels);
+// "IP Address", "IM Address": an address, but neither postal nor an email.
+const NON_POSTAL_ADDRESS: ReadonlySet<string> = new Set(TABLES.header_hints.non_postal_address);
+// "Phonetic First Name" holds a pronunciation, not the name.
+const PHONETIC_PREFIXES: ReadonlySet<string> = new Set(TABLES.header_hints.phonetic_prefixes);
+
+/**
+ * True when the words of `header` rule out a fuzzy guess of `canonical`.
+ *
+ * The fuzzy layer scores letters, so a header can land on a field its own words
+ * contradict: "Created By" (a person) on created_at, "Company Phone" on
+ * company, "Mac Address" on email. Worst are the yes/no fields, whose opposites
+ * are spelled alike: "Marketing Opt Out" scored as subscribed and recorded a
+ * refusal as consent. Only guesses are refused; an alias in patterns.json still
+ * says what it says. Python: `_guess_contradicts_header`.
+ */
+function guessContradictsHeader(header: string, canonical: string): boolean {
+  const words = underscore(splitCamel(pyStrip(header)))
+    .split("_")
+    .filter((word) => word && !/^\p{Nd}+$/u.test(word));
+  const [first = "", second = ""] = words;
+  if (BOOLEAN_FIELDS.has(canonical)) {
+    const negated = words.some(
+      (word) => NEGATED_WORDS.has(word) || NEGATED_PREFIXES.some((prefix) => word.startsWith(prefix)),
+    );
+    if (negated !== NEGATED_FIELDS.has(canonical) || words.some((word) => OTHER_CHANNELS.has(word))) {
+      return true;
+    }
+  }
+  if (words.length < 2) {
+    return false;
+  }
+  const last = words[words.length - 1] ?? "";
+  if (last === "by" && DATE_FIELDS.has(canonical)) {
+    return true;
+  }
+  const allowed = VALUE_KINDS.get(last);
+  if (allowed !== undefined && !allowed.has(canonical)) {
+    return true;
+  }
+  if (
+    last === "address" &&
+    NON_POSTAL_ADDRESS.has(words[words.length - 2] ?? "") &&
+    (ADDRESS_FIELDS.has(canonical) || canonical === "email")
+  ) {
+    return true;
+  }
+  if (PHONETIC_PREFIXES.has(first) && NAME_FIELDS.has(canonical)) {
+    return true;
+  }
+  return PERSONAL_FIELDS.has(canonical) && (OTHER_PERSON_WORDS.has(first) || OTHER_PERSON_WORDS.has(first + second));
+}
+
 // Suffixes marking a header as naming a reference rather than holding a value.
 // An explicit alias in patterns.json still wins: the truth table is allowed to
 // say that a given export's "<platform>_id" really is the handle.
@@ -107,16 +180,29 @@ function isValueBearing(registry: PatternRegistry, candidate: string): boolean {
   return Boolean(canonical) && VALUE_BEARING_FIELDS.has(canonical as string);
 }
 
-/** Push the dot-segment ("Company.Name") derived candidates for header `h` onto `out`. */
+/**
+ * Push the dot-segment ("Company.Name") derived candidates for header `h` onto
+ * `out`. A period followed by a space ends an abbreviation, so what follows it
+ * is not a path: "Asst. Phone" is the assistant's phone. Only an abbreviation
+ * that keeps the header about the contact ("Alt. Phone") is still dropped. A
+ * path through another person's record ("Manager.Email") is not the contact's
+ * field either. Python: `NormalizedMatchStrategy._candidates_dot_path`.
+ */
 function pushDotSuffixCandidates(h: string, out: string[]): void {
   if (!h.includes(".")) {
     return;
   }
   const dot = h.lastIndexOf(".");
   const prefixRaw = pyStrip(h.slice(0, dot).toLowerCase());
+  if (/^\s/.test(h.slice(dot + 1)) && !ABBREVIATED_CONTEXT.has(prefixRaw.split(/\s+/).pop() ?? "")) {
+    return;
+  }
   const suffixRaw = pyStrip(h.slice(dot + 1));
   const suffixLower = suffixRaw.replace(/[\s-]+/g, "_").toLowerCase();
   const lastPrefix = prefixRaw.slice(prefixRaw.lastIndexOf(".") + 1);
+  if (OTHER_PERSON_WORDS.has(lastPrefix.replace(/[\s_-]+/g, ""))) {
+    return;
+  }
   if (COMPANY_PREFIXES.has(lastPrefix) && ["name", "nombre"].includes(suffixLower)) {
     out.unshift("company");
   }
@@ -403,7 +489,11 @@ function fuzzyMatch(header: string, registry: PatternRegistry): FieldMatch | und
   // itself -- that stores an internal ID as someone's phone number or email.
   // Exact aliases are exempt; only this guessing strategy is vetoed.
   const veto = (match: FieldMatch | undefined): FieldMatch | undefined => {
-    if (match && VALUE_BEARING_FIELDS.has(match.canonical) && isReferenceHeader(header)) {
+    if (
+      match &&
+      ((VALUE_BEARING_FIELDS.has(match.canonical) && isReferenceHeader(header)) ||
+        guessContradictsHeader(header, match.canonical))
+    ) {
       return undefined;
     }
     return match;

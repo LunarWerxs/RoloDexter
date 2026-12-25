@@ -265,8 +265,9 @@ rolodexter map contacts.csv -o clean.csv --region US
 # Stream JSON Lines, drop low-confidence guesses, fail loudly
 rolodexter map export.jsonl --min-confidence 0.8 --strict -o out.jsonl
 
-# JSON/CSV output paths are bounded; JSONL output remains streaming
-rolodexter map huge.jsonl --format jsonl --max-materialized-rows 100000
+# Any size of file: JSON Lines streams, JSON and CSV go through a temporary
+# file (--max-materialized-rows sets a limit on those two)
+rolodexter map huge.jsonl -o huge.csv
 
 # Keep processing after bad rows, preserving failures in a JSONL quarantine file
 rolodexter map export.jsonl --strict --on-error quarantine -o clean.jsonl
@@ -276,8 +277,12 @@ rolodexter map export.jsonl --strict --on-error quarantine -o clean.jsonl
 # source id) with an earlier row; write each dropped row to a file to review
 rolodexter map contacts.csv --keep-unmapped --dedupe --duplicates-output dupes.jsonl -o clean.csv
 
+# A "Customer ID" counts as a person's own id, as in Shopify and Stripe. If yours
+# is an account that several people share, keep it out of the comparison
+rolodexter map contacts.csv --dedupe --override "Customer ID=metadata" -o clean.csv
+
 # Spreadsheet exports: a cp1252 file with semicolons (the delimiter is also
-# sniffed from the header line, and .tsv means tab), and output that a
+# sniffed from the header line, and .tsv means tab, in and out), and output that a
 # spreadsheet will not run as formulas
 rolodexter map export.csv --encoding cp1252 --delimiter ";" --csv-safe -o clean.csv
 
@@ -296,6 +301,10 @@ rolodexter explain "Job Titel" --value CEO
 rolodexter --version
 rolodexter fields        # list every canonical field
 ```
+
+`map` ends with a count of the phone numbers, emails and dates it could not
+clean, so a wrong `--region` shows up at once. Exit codes: `0` done, `1` a
+runtime error, `2` a usage error or some rows left out, `130` / `143` stopped.
 
 ### 🛡️ Strict Mode, Warnings & Confidence
 

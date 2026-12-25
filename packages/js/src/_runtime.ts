@@ -3,9 +3,18 @@
 
 import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const moduleUrl = typeof __filename !== "undefined" ? pathToFileURL(__filename).href : import.meta.url;
+// scripts/build-cjs.mjs defines this as the file name of the language CLI, in
+// the CommonJS bundles only. It is how this module knows it is inside one:
+// `__filename` existing proves nothing, because `node -e` defines a global
+// `__filename` of "[eval]", and trusting it made
+// `node -e "import('rolodexter')"` look for tables.json in the current folder.
+declare const __ROLODEXTER_CJS_CLI__: string | undefined;
+const bundleFile = typeof __ROLODEXTER_CJS_CLI__ === "string" ? __filename : undefined;
+
+const moduleUrl = bundleFile !== undefined ? pathToFileURL(bundleFile).href : import.meta.url;
 const require = createRequire(moduleUrl);
 
 // True when the calling module's file is the script Node was started with,
@@ -18,17 +27,17 @@ const require = createRequire(moduleUrl);
 // has no argv[1], survived - which is why no test saw it.
 //
 // The caller passes its own `import.meta.url`: `import.meta` is per module,
-// so reading it here would name this file, never the CLI. Under the CommonJS
-// bundles the whole package is one file and that file is __filename, exactly
-// as moduleUrl above already knows; there the caller's argument is undefined
-// (esbuild's shim) and is not consulted.
+// so reading it here would name this file, never the CLI. In the CommonJS
+// build the whole package is one shared file, its entry points are thin files
+// beside it, and only i18n.cjs is a CLI; there the caller's argument is a
+// build-time path and is not consulted.
 function runningAsMain(callerModuleUrl: string | undefined): boolean {
   const entry = process.argv[1];
   if (!entry) {
     return false;
   }
-  const modulePath = typeof __filename !== "undefined"
-    ? __filename
+  const modulePath = bundleFile !== undefined && typeof __ROLODEXTER_CJS_CLI__ === "string"
+    ? join(dirname(bundleFile), __ROLODEXTER_CJS_CLI__)
     : callerModuleUrl !== undefined ? fileURLToPath(callerModuleUrl) : undefined;
   if (modulePath === undefined) {
     return false;
