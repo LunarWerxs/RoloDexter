@@ -312,9 +312,13 @@ interface LengthIndex {
 // computed once instead of copied and filtered on every fuzzy miss.
 const LENGTH_INDEXES = new WeakMap<PatternRegistry, LengthIndex>();
 
-/** The characters fuzzball scores (its own preprocessing), in sorted order. */
+/**
+ * The characters fuzzball scores, in sorted order. Its ratios collapse runs of
+ * blanks by default and full_process alone does not, so ask for it: otherwise
+ * an alias like "phone -- no" counts blanks that are never scored.
+ */
 function sortedLetters(text: string): string {
-  return fuzzyProcess(text).split("").sort().join("");
+  return fuzzyProcess(text, { collapseWhitespace: true }).split("").sort().join("");
 }
 
 /**

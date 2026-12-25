@@ -157,3 +157,12 @@ test("non-ASCII letters survive header rewriting", () => {
   const registry = new PatternRegistry({ patterns: { fields: { phone: ["teléfono_móvil"] } } });
   assert.equal(new NormalizedMatchStrategy(registry).match("Teléfono Móvil")?.canonical, "phone");
 });
+
+test("the fuzzy shortcut keeps aliases with runs of punctuation", () => {
+  // fuzzball scores "phone -- no" as "phone no": the skipped blanks must not
+  // count against the alias when it is compared with the header.
+  // JavaScript only: rapidfuzz scores the raw text, so Python finds no match here.
+  const registry = new PatternRegistry({ patterns: { fields: { phone: ["phone -- no"] } } });
+  const match = new FuzzyMatchStrategy(registry).match("phone north");
+  assert.deepEqual([match?.canonical, match?.confidence], ["phone", 0.85]);
+});
