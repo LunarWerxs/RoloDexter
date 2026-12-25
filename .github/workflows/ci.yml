@@ -114,7 +114,7 @@ jobs:
           PY
           rolodexter fields | grep -q first_name
           # Without the fuzzy extra a misspelled header is dropped; say so.
-          printf 'Emial\na@example.com\n' > typo.csv
+          printf 'Frist Name\nada\n' > typo.csv
           rolodexter map typo.csv 2>&1 >/dev/null | grep -qF 'rolodexter[fuzzy]'
 
   # packages/js keeps two lockfiles: package-lock.json for npm ci here, and
