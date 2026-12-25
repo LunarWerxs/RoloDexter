@@ -1,7 +1,7 @@
 // Header match strategies: exact, normalized, fuzzy, heuristic.
 // Extracted verbatim from index.ts, which re-exports every public name here.
 
-import { extract as fuzzyExtract, partial_ratio as fuzzyPartialRatio, ratio as fuzzyRatio } from "fuzzball";
+import { extract as fuzzyExtract, full_process as fuzzyProcess, partial_ratio as fuzzyPartialRatio, ratio as fuzzyRatio } from "fuzzball";
 import { ADDRESS_PREFIXES, COMPANY_PREFIXES, EXACT_MATCH_CONFIDENCE, FUZZY_HIGH_CONFIDENCE, FUZZY_LENGTH_RATIO, FUZZY_LOW_CONFIDENCE, FUZZY_MATCH_THRESHOLD, FieldMatch, HEURISTIC_CONFIDENCE, NORMALIZED_MATCH_CONFIDENCE, PHONE_FIELDS, SOCIAL_FIELDS, VENDOR_PREFIXES, fieldMatch } from "./_models.js";
 import type { PatternData } from "./_models.js";
 import { isPossiblePhone } from "./_phone.js";
@@ -304,12 +304,44 @@ function fuzzyScore(a: string, b: string): number {
 interface LengthIndex {
   aliases: string[];
   lengths: number[];
+  letters: string[];
 }
 
 // A registry's aliases are fixed once it is built (languages and overrides are
 // applied in its constructor), so each registry's length-sorted alias list is
 // computed once instead of copied and filtered on every fuzzy miss.
 const LENGTH_INDEXES = new WeakMap<PatternRegistry, LengthIndex>();
+
+/** The characters fuzzball scores (its own preprocessing), in sorted order. */
+function sortedLetters(text: string): string {
+  return fuzzyProcess(text).split("").sort().join("");
+}
+
+/**
+ * False only when the pair cannot reach FUZZY_MATCH_THRESHOLD. Both ratios
+ * count characters matched in order, which never exceeds the characters the two
+ * strings share; with a threshold of 80, fuzzyScore needs that count to be at
+ * least 73% of the shorter string (partial >= 85; a direct ratio needs more).
+ * Sharing characters is a few comparisons, scoring a pair is thousands.
+ */
+function canReachThreshold(a: string, b: string): boolean {
+  let i = 0;
+  let j = 0;
+  let shared = 0;
+  while (i < a.length && j < b.length) {
+    const difference = a.charCodeAt(i) - b.charCodeAt(j);
+    if (difference === 0) {
+      shared += 1;
+    }
+    if (difference <= 0) {
+      i += 1;
+    }
+    if (difference >= 0) {
+      j += 1;
+    }
+  }
+  return shared * 100 >= Math.min(a.length, b.length) * (FUZZY_MATCH_THRESHOLD - 7);
+}
 
 function lengthIndex(registry: PatternRegistry): LengthIndex {
   let index = LENGTH_INDEXES.get(registry);
@@ -319,7 +351,7 @@ function lengthIndex(registry: PatternRegistry): LengthIndex {
     const aliases = registry.all_aliases
       .filter((alias) => alias.length > 2)
       .sort((left, right) => left.length - right.length);
-    index = { aliases, lengths: aliases.map((alias) => alias.length) };
+    index = { aliases, lengths: aliases.map((alias) => alias.length), letters: aliases.map(sortedLetters) };
     LENGTH_INDEXES.set(registry, index);
   }
   return index;
@@ -339,12 +371,19 @@ function lowerBound(values: number[], target: number, inclusive: boolean): numbe
   return lo;
 }
 
-/** Aliases whose length can pass FUZZY_LENGTH_RATIO against `cleanLength`. */
-function aliasesInLengthBand(registry: PatternRegistry, cleanLength: number): string[] {
-  const { aliases, lengths } = lengthIndex(registry);
-  const lo = lowerBound(lengths, Math.ceil(cleanLength * FUZZY_LENGTH_RATIO), false);
-  const hi = lowerBound(lengths, Math.floor(cleanLength / FUZZY_LENGTH_RATIO), true);
-  return aliases.slice(lo, hi);
+/** Aliases that can pass FUZZY_LENGTH_RATIO and FUZZY_MATCH_THRESHOLD against `clean`. */
+function fuzzyAliasesFor(registry: PatternRegistry, clean: string): string[] {
+  const { aliases, lengths, letters } = lengthIndex(registry);
+  const lo = lowerBound(lengths, Math.ceil(clean.length * FUZZY_LENGTH_RATIO), false);
+  const hi = lowerBound(lengths, Math.floor(clean.length / FUZZY_LENGTH_RATIO), true);
+  const wanted = sortedLetters(clean);
+  const out: string[] = [];
+  for (let i = lo; i < hi; i += 1) {
+    if (canReachThreshold(wanted, letters[i] as string)) {
+      out.push(aliases[i] as string);
+    }
+  }
+  return out;
 }
 
 function fuzzyMatch(header: string, registry: PatternRegistry): FieldMatch | undefined {
@@ -369,7 +408,7 @@ function fuzzyMatch(header: string, registry: PatternRegistry): FieldMatch | und
     const verdict = PYTHON_FUZZY_COMPAT.get(clean);
     return veto(verdict ? fieldMatch(header, verdict.canonical, verdict.confidence, "fuzzy") : undefined);
   }
-  const aliases = aliasesInLengthBand(registry, clean.length);
+  const aliases = fuzzyAliasesFor(registry, clean);
   if (aliases.length === 0) {
     return undefined;
   }
